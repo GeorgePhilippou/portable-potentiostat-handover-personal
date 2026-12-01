@@ -4,6 +4,8 @@ The handover uses the MSP430FR5994/AD5941 **Version 2** development board and TI
 
 ## Design reference documents
 
+For how each part of the board works and what to watch when building one, see the [interactive hardware guide](https://georgephilippou.github.io/hardware-reviews/version2/).
+
 [View the schematic, PCB layout and Analog Devices AN-1563](hardware/README.md). The PDF exports include their original Version_2 / Board V1.0 naming; use the document index and physical header orientation to interpret them. They do not replace the assembled-harness photo or the wiring tables below.
 
 ## Assembly photo

@@ -55,7 +55,7 @@ One Python dashboard download supports all of these experiments. Use firmware an
 
 Both firmware and dashboard are editable source. The [customisation guide](docs/CUSTOMISATION.md) identifies where to change ADC inputs, gain, acquisition settings, dashboard controls, plotting and data export. It also explains which changes require rebuilding and reflashing the board.
 
-[Schematic, PCB layout and ADI application note](docs/hardware/README.md) · [Measured examples](examples/) · [Validation details](docs/VALIDATION.md)
+**[Hardware guide: how the board works, part by part](https://georgephilippou.github.io/hardware-reviews/version2/)** · [Schematic, PCB layout and ADI application note](docs/hardware/README.md) · [Measured examples](examples/) · [Validation details](docs/VALIDATION.md)
 
 ## Author and acknowledgements
 

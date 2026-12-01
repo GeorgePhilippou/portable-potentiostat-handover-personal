@@ -1,5 +1,7 @@
 # Board drawings and application reference
 
+**[Open the interactive hardware guide](https://georgephilippou.github.io/hardware-reviews/version2/)**: every section of this schematic explained part by part, with zoomable schematic crops, each IC checked against its datasheet, power and signal diagrams, and the known issues to watch when building or modifying the board.
+
 The schematic, PCB layout and application note are provided as PDF references. Use the PDFs for zooming into component values, nets and header labels; the images below are browsing previews.
 
 ## Schematic
