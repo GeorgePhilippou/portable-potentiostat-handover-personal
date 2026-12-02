@@ -1,6 +1,6 @@
 # Bench validation and limits
 
-These results were recorded on 12–13 October 2026 on the Version 2 board. Nominal loads are not traceable calibration standards.
+These results were recorded on 12–13 October 2026 on the Portable Potentiostat V1 board (PCB design files: Version 2). Nominal loads are not traceable calibration standards.
 
 | Technique / build | Recorded check | Result | Practical limit |
 |---|---|---|---|

@@ -10,7 +10,7 @@ The schematic, PCB layout and application note are provided as PDF references. U
 
 [![Schematic preview](../images/schematic-preview.png)](Schematic.pdf)
 
-The sheet identifies its KiCad file as `Version_2.kicad_sch`; its title is “Georges Multisense Version 1”. These are retained source labels, not renamed hardware revisions. The schematic contains the MCU, AD5941, power, header and additional-peripheral circuitry. Its presence does not mean every component is populated or used by the demonstrated firmware. Follow the [handover connections](../HARDWARE.md) for the tested assembly configuration.
+This is the board for Portable Potentiostat V1. Its KiCad design files are called Version 2 (`Version_2.kicad_sch`) and the sheet title reads “Georges Multisense Version 1”; these are the original file labels, not different hardware revisions. The schematic contains the MCU, AD5941, power, header and additional-peripheral circuitry. Its presence does not mean every component is populated or used by the demonstrated firmware: the BMI270 IMU, microSD socket and OLED header were added for testing and are not used by the potentiostat. Follow the [handover connections](../HARDWARE.md) for the tested assembly configuration.
 
 ## PCB layout
 
@@ -18,7 +18,7 @@ The sheet identifies its KiCad file as `Version_2.kicad_sch`; its title is “Ge
 
 [![PCB layout preview](../images/pcb-layout-preview.png)](PCB_Layout.pdf)
 
-The supplied layout silkscreen reads **Board V1.0**. The handover's “Version 2” wording refers to the KiCad project used for the bench work; do not infer a new physical revision from the filename alone. Confirm the header labels and orientation on the actual assembly. This is a layout drawing. The [actual assembly photograph](../HARDWARE.md#assembly-photo) shows the prepared jumper harness, MSP-FET and breadboard RC test load.
+The supplied layout silkscreen reads **Board V1.0**. The board is Portable Potentiostat V1; “Version 2” is the name of its KiCad design files, not a second hardware revision. Confirm the header labels and orientation on the actual assembly. This is a layout drawing. The [actual assembly photograph](../HARDWARE.md#assembly-photo) shows the prepared jumper harness, MSP-FET and breadboard RC test load.
 
 These PDFs are **reference exports**, not editable KiCad source or a manufacturing package. To modify the hardware design, obtain the corresponding native KiCad schematic/PCB files, project libraries and appropriate fabrication checks.
 

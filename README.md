@@ -1,6 +1,6 @@
-# Portable potentiostat
+# Portable Potentiostat V1
 
-Firmware, Python dashboard and setup guides for the MSP430FR5994/AD5941 development board, using the TI MSP-FET for programming and UART communication.
+Firmware, Python dashboard and setup guides for **Portable Potentiostat V1**: an open-source portable potentiostat built on an MSP430FR5994/AD5941 development board (its PCB design files are called Version 2), using the TI MSP-FET for programming and UART communication.
 
 ## Hardware and software
 

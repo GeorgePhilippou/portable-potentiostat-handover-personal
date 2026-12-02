@@ -1,6 +1,6 @@
-# Version 2 board connections
+# Portable Potentiostat V1 board connections
 
-The handover uses the MSP430FR5994/AD5941 **Version 2** development board and TI **MSP-FET**. These pin assignments were checked against the saved Version 2 design and used for the bench work. Verify physical pin 1/orientation on your assembled board; a photograph is not a substitute for the numbered connections.
+The handover uses the **Portable Potentiostat V1** board (an MSP430FR5994/AD5941 development board whose PCB design files are called Version 2) and the TI **MSP-FET**. These pin assignments were checked against the saved Version 2 design files and used for the bench work. Verify physical pin 1/orientation on your assembled board; a photograph is not a substitute for the numbered connections.
 
 ## Design reference documents
 
@@ -48,7 +48,7 @@ Isolate populated regulator outputs by removing their output jumpers before dire
 
 **OCP electrode mode:** WE goes to pin 4 and RE to pin 1; leave CE and SE0 disconnected. The demonstrated OCP internal-reference tests instead select internal ADC inputs in `main.c`; those tests do not measure an attached sensor. Check the active ADC configuration before interpreting a plotted voltage as electrode potential.
 
-The Version 2 board has no Version 5 TMUX electrode switch. P2.3 writes do not reroute or physically disconnect its WE. Idle/Stop should not be represented as galvanic electrode isolation.
+The Portable Potentiostat V1 board has no TMUX electrode switch (that was added on the later Version 5 board). P2.3 writes do not reroute or physically disconnect its WE. Idle/Stop should not be represented as galvanic electrode isolation.
 
 The female header plus labelled jumper leads terminating in crocodile clips is suitable for the bench handover. Secure the harness and label WE, RE, CE and ground; avoid relying on loose, unlabelled leads.
 
