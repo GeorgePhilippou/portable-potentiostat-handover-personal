@@ -1,5 +1,11 @@
 # Changes
 
+## 17 December 2026
+
+- CV and LSV now link voltage step size and point count. Flash the shared R4 firmware once to choose among 19 feedback resistors, check a resistor load and record calibrated RTIA and ADC endpoint counts.
+- All six modes now autosave locally. Export all, visible or individual runs as a ZIP with CSV tables, a plot and settings. Older session CSVs remain readable.
+- Refresh the [dashboard guide](docs/DASHBOARDS.md), screenshots and [matched downloads](downloads/README.md). The [validation notes](docs/VALIDATION.md) identify the firmware used for the recorded examples.
+
 ## 20 October 2026
 
 Show the system diagram before the setup steps, group CV and LSV under their shared firmware, and simplify navigation. Firmware and dashboard behaviour unchanged.

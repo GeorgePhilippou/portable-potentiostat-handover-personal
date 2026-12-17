@@ -13,7 +13,8 @@ Configuration still has physical limits: input range, reference/common-mode volt
 | Default port, automatic detection, initial CV/LSV mode or plotting backend | `CCS_Import_Projects/potentiostat_dashboard.py`, top EDIT HERE block | No; restart Python |
 | Default experiment values and control labels | `CCS_Import_Projects/ec_dashboard.py`, `FIELDS` | No, if the existing firmware already accepts those values |
 | Dashboard layout, colours, widgets, plots or saved output | Shared `ec_dashboard.py`; see the map below | No, unless the change also needs a different wire protocol |
-| ADC input, gain/reference, TIA, filters, switches or hardware routing | The technique's `main.c` configuration function | Yes; rebuild and flash |
+| CV/LSV internal feedback resistance | Feedback RTIA in the dashboard | Once for R4, then choose before each run |
+| ADC input, gain/reference, other TIA settings, filters, switches or hardware routing | The technique's `main.c` configuration function | Yes; rebuild and flash |
 | Acquisition sequence, buffering, sample timing or conversion | Technique implementation `.c`/`.h` and relevant `main.c` control functions | Yes; check conversion, timing and calibration together |
 | New commands, new returned quantities, units or field order | Firmware command/record functions **and** Python command builder/parser | Usually both firmware and Python must change |
 | Python libraries used by a custom dashboard | `requirements.txt`, plus imports in your Python code | No; install dependencies in the environment that runs it |
@@ -98,3 +99,20 @@ python -m unittest discover -p 'test_*.py'
 ```
 
 The suite includes extracted C-function checks and needs a host C compiler. It does not compile the entire MSP430 firmware or prove physical accuracy. The original bench results apply to their recorded versions and settings; a customised build needs checks appropriate to what changed. [Validation status](VALIDATION.md) identifies what the baseline actually demonstrated. The included wide-range EIS R2 work remains unfinished.
+
+
+## Set voltage spacing in CV or LSV
+
+Edit **Step size (mV)** or the adjacent **Points** field. Changing the start or vertex keeps the last quantity you edited. Points count all samples per cycle, including both directions in CV. The initial hold adds no sample. For example, −200 to +800 mV at 10 mV per step gives 200 points for CV or 100 for LSV.
+
+The dashboard rounds the number of intervals per direction to the nearest integer and shows the resulting nominal spacing beside Feedback RTIA. Physical voltages are quantised by the DAC. Use 4–2000 points, even for CV, and a step period of 100–10000 ms. Reduce scan rate if the steps are too fast. The firmware still receives a point count.
+
+## Check a resistor with CV or LSV
+
+1. Save the current session, disconnect and close the dashboard. Build and flash the updated Handover_CyclicVoltammetry project once, then run the MCU.
+2. Run `potentiostat_dashboard.py` in Spyder. Wait for IDLE. **Fixed · setup** means the firmware did not advertise adjustable RTIA. The resistor preset still works with the existing fixed range.
+3. Click **Feedback RTIA**, select 1 kΩ for the widest offered range and tick **Resistor check**. This sets −50 to +50 mV, 10 mV/s, 40 steps and one sweep. Press OK, then Start. The internal feedback resistor controls sensitivity. The resistor across the electrodes is the load.
+4. Check the raw peak and calibrated RTIA below the plots. The range reminder uses 90% of the firmware's approximate 0.9 V RTIA budget. R4 reports exact ADC endpoint counts at run end. Analogue clipping can occur before the ADC reaches an endpoint. If the trace flattens, reduce RTIA or bring the potentials closer to zero.
+5. For a small linear signal, increase RTIA and repeat. The preset estimates apparent resistance from the reciprocal of the fitted current versus commanded potential slope, with a free intercept. It requires a positive slope, at least 10 points spanning 80 mV, R² ≥ 0.995 and no range alert. This includes wiring and circuit effects. Confirm the disconnected resistor with a meter.
+
+R4 advertises `RTIA_OPTIONS_OHM` and reports `RTIA_NOMINAL_OHM` and `RTIA_CALIBRATED_OHM`. The optional ninth Start argument is in ohms. Eight arguments select 10 kΩ. Each new Start reapplies and calibrates the range. The session CSV header records per-run metadata in `cv_runs`.

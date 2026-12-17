@@ -13,6 +13,10 @@ These results were recorded on 12–13 October 2026 on the Portable Potentiostat
 
 The supplied EIS project is **R2**, not a reconstructed copy of validated R1. The R1 data are retained as evidence, not as validation of R2. The requested 0.1 Hz–200 kHz range is not ready for routine measurements.
 
+## December 2026 update
+
+The CV/LSV download now contains **R4**. The October traces above were acquired with R3. The R4 firmware compiled and linked using the TI MSP430 compiler. Software checks cover the UART commands, voltage spacing, range selection, session recovery and data export. The example recordings do not establish accuracy across the 19 RTIA settings. Verify the ranges needed for your experiment with a known load.
+
 ## Evidence
 
 Measured CSVs, summary JSON and comparison plots are under [examples](../examples/). EIS raw JSONL logs retain exact transmitted/received bytes: `eis_uart_161852.jsonl` and `eis_uart_162046.jsonl` are the successful historical checks; `eis_uart_163811.jsonl` and `eis_uart_163902.jsonl` are incomplete/failed diagnostics. Do not combine them as successful runs.

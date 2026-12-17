@@ -312,6 +312,7 @@ AD5940Err AppRAMPCtrl(uint32_t Command, void *pPara)
  * @brief Generate initialization sequence and write the commands to SRAM.
  * @return return error code.
  */
+uint32_t cv_adc_rails = 0; /* Exact endpoint codes before current conversion */
 static AD5940Err AppRAMPSeqInitGen(void)
 {
     AD5940Err error = AD5940ERR_OK;
@@ -955,6 +956,8 @@ static int32_t AppRAMPDataProcess(int32_t *const pData, uint32_t *pDataCount)
     for (i = 0; i < datacount; i++)
     {
         pData[i] &= 0xffff;
+        if (pData[i] == 0 || pData[i] == 65535UL)
+            cv_adc_rails++;
         /* Match the lab potentiostat convention: current is positive as
          * E_WE-RE increases through a passive resistor. The former leading
          * minus produced the opposite I-V slope. This was confirmed on

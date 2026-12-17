@@ -2,7 +2,7 @@
 #define EC_PROTOCOL_H
 #include <stdint.h>
 #include <limits.h>
-#define EC_MAX_ARGS 8
+#define EC_MAX_ARGS 9
 #define EC_LINE_SIZE 112
 extern volatile uint8_t ec_ready, ec_bad_command, ec_stop;
 extern volatile char ec_command;

@@ -1,6 +1,6 @@
 # Dashboard guide
 
-Use this page to see each experiment's dashboard and understand its controls. For installation, flashing and wiring, follow [Start here](START_HERE.md). The screenshots show the current interface using saved bench data; the EIS screenshot is an empty offline preview.
+Use this page to see each experiment's dashboard and understand its controls. For installation, flashing and wiring, follow [Start here](START_HERE.md). The screenshots show the updated dashboard using saved bench data; the EIS screenshot is an empty offline preview.
 
 [Common controls](#common-controls) · [OCP](#open-circuit-potential-ocp) · [Chronoamperometry](#chronoamperometry) · [Amperometry](#amperometry) · [CV and LSV](#cyclic-voltammetry--cv-and-lsv-modes) · [EIS](#eis--in-development)
 
@@ -23,8 +23,21 @@ The plot is on the left. Connection, experiment settings, notes and acquisition 
 | Session purpose | Describes the measurement and helps form the suggested save filename. |
 | Session note / Add note | Adds contextual information to the saved session. |
 | Save session | Saves the raw samples and session metadata to CSV, plus a PNG of the current plot. Choose a new filename for each save. Save before closing the window. |
+| Autosave on / off | Toggle local recovery snapshots. |
+| Export data | Write a ZIP for the selected runs. |
 | Review | Opens a previously saved handover CSV for inspection. Disconnect from the board first. |
 | Overlay | Adds a saved recording or supported CSV as a comparison trace. Existing measurements remain available. |
+
+### Save, recover and share
+
+1. Wait for **IDLE** and the final samples. Chronoamperometry transfers its buffered data after acquisition.
+2. Use **Save session** to keep every recorded run in the window, including hidden runs. The CSV starts with a metadata line used by **Review**. The PNG shows the dashboard as displayed and may include notes, overlays and port details.
+3. To send results to someone else, choose **Export data**, select all runs, one run or the visible subset, and choose a new ZIP filename. To select several runs, first use **Runs** to hide the others. Selection never deletes data.
+4. Unzip and open **samples.csv** in Excel, MATLAB or Python. The first row contains column names and units. **runs.csv** summarises the runs, **runs/** contains separate CSVs, **settings.json** holds available per-run settings and **plot.png** shows the raw traces. Check the run status and sample counts before sharing. The ZIP omits session notes, purpose, external overlays and the dashboard screenshot. Nothing is sent automatically.
+
+**Autosave on** writes a recovery CSV under `Potentiostat Data/Autosave` in your home folder. The footer shows the filename once saved. The dashboard updates one file per session after receiving data, approximately every 30 seconds during recording, at run end and on normal close. Turning autosave off leaves any existing file in place. A sudden interruption can lose recent samples or data still on the board. A recovery file may contain an incomplete run.
+
+To recover or export an older session, open the matching technique offline, click **Review** and select the original session CSV or recovery file. Run settings and end status are recovered where recorded. Missing information stays blank or marked UNKNOWN. Use **Export data** to make a new ZIP. The original session stays unchanged.
 
 ### View and compare plots
 
@@ -100,11 +113,15 @@ Both modes use **`Handover_CyclicVoltammetry`** and the same Python download. Ch
 | Start (mV) | Starting applied potential. |
 | Vertex (mV), CV | Turning potential before the return scan. |
 | End (mV), LSV | Final potential of the one-way scan. |
-| Points | Number of programmed sweep steps. CV uses an even total across the forward and return scan; LSV uses the one-way count. |
+| Step size (mV) | Enter the desired spacing. The dashboard calculates the points and previews the resulting spacing if it has to round. |
+| Points / cycle or Points / sweep | Edit the count to calculate the step size. CV counts both directions and requires an even total. LSV counts one direction. |
+| Feedback RTIA | With R4 connected and idle, choose 1–100 kΩ for the next run. Lower resistance accommodates larger currents. The resistor check preset replaces the sweep fields and waits for Start. |
 | Scan rate (mV/s) | Rate of potential change. Together with the potential span and point count, this determines the step interval. |
 | Sample delay (ms) | Delay after each potential update before sampling. It must fit within the step interval. |
 | Cycles, CV / Sweeps, LSV | Number of repeated scans. |
 | Initial hold (ms) | Hold at the starting potential before the scan. |
+
+For a **6.8 kΩ resistor**, follow the [J3 wiring guide](HARDWARE.md). Set RTIA to 10 kΩ and sweep from −200 to +200 mV at 100 mV/s with 10 mV steps, a 10 ms delay and a 500 ms hold. Each CV cycle has 80 points. Expect a straight line through zero with about ±29.4 µA at the extremes. The plot uses commanded potentials. Check wiring if a small sweep produces flat current plateaus. [Range checks and limits](CUSTOMISATION.md#check-a-resistor-with-cv-or-lsv)
 
 The dashboard checks combinations of scan rate, points and sample delay before sending Start. The displayed sampling frequency is derived from the programmed sweep schedule; UART baud is the transfer speed. For this mode, fixed plot limits apply to the potential plot.
 

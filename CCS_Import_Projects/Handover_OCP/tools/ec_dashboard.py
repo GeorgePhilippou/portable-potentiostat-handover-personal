@@ -74,7 +74,97 @@ def duration_ms(value, low=0, high=2147483647):
     return result
 
 
-def build_start(technique, values):
+def sweep_grid(technique, start, vertex, *, points=None, step_mv=None):
+    """One point per DAC update. The initial hold contributes no point."""
+    span=abs(bounded(vertex,-800,800,'Vertex/end')-bounded(start,-800,800,'Start'))
+    legs=2 if technique=='CV' else 1
+    if not span:
+        raise ValueError('Change start or end')
+    if step_mv is not None:
+        step=finite(step_mv)
+        if step<=0 or step>span/(4//legs) or step<span*legs/2000:
+            raise ValueError(f'Step {span*legs/2000:g}–{span*legs/4:g} mV')
+        # Round intervals per leg so CV always returns to the start.
+        count=legs*math.floor(span/step+.5)
+    else:
+        count=bounded(points,4,2000,'Points')
+        if count%legs:
+            raise ValueError('Use even CV points')
+    return count,span*legs/count
+
+
+def available_rtia(meta):
+    try:
+        return sorted({int(v) for v in meta.get('RTIA_OPTIONS_OHM','').split(',')
+                       if 0 < int(v) <= 512000})
+    except ValueError:
+        return []
+
+
+def range_dialog(parent, options, selected):
+    from matplotlib.backends.qt_compat import QtWidgets as qt
+    dialog=qt.QDialog(parent)
+    dialog.setWindowTitle('Current range')
+    layout=qt.QVBoxLayout(dialog)
+    layout.addWidget(qt.QLabel('Internal feedback resistor (RTIA)'))
+    combo=qt.QComboBox()
+    for r in options:
+        combo.addItem(f'{r/1000:g} kΩ    ·    approx. ±{900000/r:.3g} µA',r)
+    combo.setCurrentIndex(max(0,combo.findData(selected or 10000)))
+    combo.setEnabled(bool(options))
+    layout.addWidget(combo)
+    layout.addWidget(qt.QLabel(
+        'Lower RTIA for larger currents. Higher RTIA for smaller signals.\n'
+        'Estimates assume 0.9 V across RTIA. Actual headroom can differ.'
+        if options else 'Fixed by firmware. Flash CV/LSV R4 to select RTIA.'))
+    preset=qt.QCheckBox('Resistor check  ·  −50 to +50 mV at 10 mV/s')
+    layout.addWidget(preset)
+    layout.addWidget(qt.QLabel('40 steps, 10 ms delay, 500 ms hold, one sweep.\n'
+                               'This replaces the sweep fields. Press Start separately.'))
+    standard=getattr(qt.QDialogButtonBox,'StandardButton',qt.QDialogButtonBox)
+    buttons=qt.QDialogButtonBox(standard.Ok | standard.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    if dialog.exec()==getattr(qt.QDialog,'DialogCode',qt.QDialog).Accepted:
+        return combo.currentData(),preset.isChecked()
+
+
+def cv_feedback(session):
+    """Assess raw samples using only the calibration reported for this run."""
+    data=session.cv_runs.get(str(session.run),{})
+    rows=[r for r in session.records if r['run']==session.run]
+    if not rows:
+        return '',False
+    peak=max(abs(r['current_uA']) for r in rows)
+    label=f'Run {session.run}   ·   peak |I| {peak:.4g} µA'
+    try:
+        rtia=finite(data.get('RTIA_CALIBRATED_OHM',0))
+    except ValueError:
+        rtia=0
+    if rtia>0:
+        label+=f'   ·   calibrated RTIA {rtia/1000:.4g} kΩ'
+    if data.get('mismatch'):
+        return label+'   ·   RTIA mismatch. Check firmware.',True
+    if data.get('rails'):
+        return label+f"   ·   {data['rails']} ADC rail samples. Reduce RTIA or span.",True
+    if rtia>0 and peak*rtia>=810000:
+        return label+'   ·   Near range limit. Reduce RTIA or span.',True
+    if data.get('resistor') and len(rows)>=10 and rtia>0:
+        x=[r['potential_mV'] for r in rows]
+        y=[r['current_uA'] for r in rows]
+        mx,my=sum(x)/len(x),sum(y)/len(y)
+        xx=sum((v-mx)**2 for v in x)
+        yy=sum((i-my)**2 for i in y)
+        xy=sum((v-mx)*(i-my) for v,i in zip(x,y))
+        if max(x)-min(x)>=80 and xy>0 and xy*xy>=.995*xx*yy:
+            label+=f'   ·   apparent load ≈ {xx/xy:.4g} kΩ'
+        else:
+            label+='   ·   No reliable linear fit yet'
+    return label,False
+
+
+def build_start(technique, values, *, rtia=None, meta=None):
     if technique in {'CV','LSV'}:
         start=bounded(values['start_mV'],-800,800,'Start potential')
         peak=bounded(values['peak_mV'],-800,800,'End/vertex potential')
@@ -90,6 +180,10 @@ def build_start(technique, values):
         if not 100 <= period <= 10000 or delay > period-2:
             raise ValueError('Choose a step period of 100–10000 ms, with sample delay at least 2 ms shorter')
         args=[start,peak,steps,rate,delay,cycles,one_dir,hold]
+        if rtia is not None:
+            if integer(rtia) not in available_rtia(meta or {}):
+                raise ValueError('Range unavailable on this firmware. Reconnect and check RTIA.')
+            args.append(integer(rtia))
     elif technique in {'AMP','OCP'}:
         duration=duration_ms(values['duration_s'])
         rate=finite(values['rate_hz'])
@@ -124,6 +218,10 @@ class Session:
         self.events=[]
         self.notes=[]
         self.warnings=[]
+        self.run_info={}
+        self.purpose=''
+        self.cv_runs={}
+        self.check_resistor=False
         self.run=0
         self.state='UNKNOWN'
         self.last={}
@@ -141,6 +239,10 @@ class Session:
         if line.startswith('# '+prefix+'_META_'):
             key,value=line[len('# '+prefix+'_META_'):].split(',',1)
             self.meta[key]=value
+            # Amperometry announces the run before sending its configuration.
+            info=self.run_info.get(str(self.run))
+            if prefix=='AMP' and info and info.get('end')=='INCOMPLETE':
+                info['meta'][key]=value
             self.events.append({"arrival_time_s":arrival,"line":line})
             return
         if line.startswith('#'):
@@ -151,6 +253,17 @@ class Session:
                 self.run+=1
                 self.last={}
                 self.started_at=arrival
+                self.run_info[str(self.run)]={'parameters':dict(self.pending_parameters),
+                    'meta':dict(self.meta),'end':'INCOMPLETE','warning_start':len(self.warnings),
+                    'started_at':datetime.now().astimezone().isoformat()}
+                if prefix=='CV':
+                    self.cv_runs[str(self.run)]={**self.meta,'resistor':self.check_resistor}
+                    self.check_resistor=False
+            elif line.startswith('# CV_ADC_RAIL_SAMPLES,'):
+                count=integer(line.split(',')[1])
+                self.cv_runs.setdefault(str(self.run),{})['rails']=count
+                if count:
+                    self.warnings.append(f'Run {self.run} hit ADC rails on {count} samples')
             elif line.startswith('# '+prefix+'_SWEEP_END,'):
                 fields=line.split(',')
                 if len(fields)==3:
@@ -160,10 +273,14 @@ class Session:
             elif line.startswith('# '+prefix+'_RUN_END,'):
                 self.state='IDLE'
                 fields=line.split(',');reason=fields[1]
+                self.run_info.setdefault(str(self.run),{})['end']=reason
                 if prefix!='CV' and len(fields)>=3:
                     expected=int(fields[2]);received=sum(r['run']==self.run for r in self.records)
                     if received!=expected: self.warnings.append(f'Run: device sent {expected}, PC retained {received}')
                 if reason != 'COMPLETED' and reason != 'USER_STOP': self.warnings.append(reason)
+                info=self.run_info[str(self.run)]
+                if 'warning_start' in info:
+                    info['warning_count']=len(self.warnings)-info.pop('warning_start')
             elif line.startswith('# '+prefix+'_ERROR,'): self.warnings.append(line)
             return
         if not line.startswith(prefix+','): return
@@ -226,7 +343,8 @@ def save_session(path, session):
     path=Path(path)
     path.parent.mkdir(parents=True,exist_ok=True)
     payload={'format':'EC_HANDOVER_SESSION_V1','technique':session.technique,'meta':session.meta,
-             'notes':session.notes,'events':session.events,'warnings':session.warnings,
+             'run_info':session.run_info,'purpose':session.purpose,
+             'cv_runs':session.cv_runs,'notes':session.notes,'events':session.events,'warnings':session.warnings,
              'parameters':session.pending_parameters,'plot_settings':session.plot_settings,'saved_at':datetime.now().astimezone().isoformat()}
     # Exclusive creation protects an existing recording, even after a dialog selects it.
     with path.open('x',newline='',encoding='utf-8') as stream:
@@ -234,6 +352,211 @@ def save_session(path, session):
         writer=csv.DictWriter(stream,fieldnames=COLUMNS)
         writer.writeheader();writer.writerows(session.records)
     return path
+
+
+class AutoSave:
+    """One replaceable recovery file per session, with all disk writes off the GUI thread."""
+    def __init__(self, technique, directory=None):
+        from concurrent.futures import ThreadPoolExecutor
+        import uuid
+        self.directory=Path(directory or Path.home()/'Potentiostat Data'/'Autosave')
+        stamp=datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
+        self.path=self.directory/f'{stamp}_{technique}_{uuid.uuid4().hex[:8]}.csv'
+        self.worker=ThreadPoolExecutor(max_workers=1)
+        self.pending=None
+        self.enabled=True
+        self.last=float('-inf')
+        self.dirty=False
+
+    def _write(self, snapshot):
+        from tempfile import TemporaryDirectory
+        self.directory.mkdir(parents=True,exist_ok=True)
+        with TemporaryDirectory(dir=self.directory) as folder:
+            temp=save_session(Path(folder)/'snapshot.csv',snapshot)
+            temp.replace(self.path)
+        return len(snapshot.records)
+
+    def checkpoint(self, session, settings, force=False):
+        import copy
+        if not self.enabled or not self.dirty or not session.records:
+            return
+        if not force and (time.monotonic()-self.last<30 or
+                          (self.pending and not self.pending.done())):
+            return
+        # Sample and event dictionaries are append-only. Freeze their lists
+        # and copy mutable metadata before the serial receiver resumes.
+        snapshot=copy.deepcopy(session,{id(session.records):session.records.copy(),
+                                        id(session.events):session.events.copy()})
+        snapshot.plot_settings=copy.deepcopy(settings)
+        self.pending=self.worker.submit(self._write,snapshot)
+        self.last=time.monotonic()
+        self.dirty=False
+
+    def poll(self):
+        if self.pending and self.pending.done():
+            pending,self.pending=self.pending,None
+            try:
+                return pending.result()
+            except Exception:
+                self.dirty=True
+                raise
+
+    def finish(self):
+        self.worker.shutdown(wait=True)
+        return self.poll()
+
+
+def export_plot(technique, groups):
+    """Plot only the exported raw data, without window controls or port names."""
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    fig=Figure(figsize=(9,5),layout='constrained')
+    FigureCanvasAgg(fig)
+    ax=fig.subplots()
+    ax.set_title(NAMES[technique],loc='left',pad=14,weight='bold')
+    x,y='time_ms','current_uA'
+    xlabel,ylabel='Time (s)','Current (µA)'
+    if technique in {'CV','LSV'}:
+        x,xlabel='potential_mV','Commanded WE − RE potential (mV)'
+    elif technique=='OCP':
+        y,ylabel='voltage_V','Voltage (V)'
+    elif technique=='EIS':
+        x,y='zreal_ohm','zimag_ohm'
+        xlabel,ylabel='Z′ (Ω)','−Z″ (Ω)'
+    for run,rows in groups.items():
+        for sweep in sorted({row['sweep'] for row in rows}):
+            trace=[r for r in rows if r['sweep']==sweep]
+            ax.plot([r[x]/1000 if x=='time_ms' else r[x] for r in trace],
+                    [-r[y] if technique=='EIS' else r[y] for r in trace],
+                    marker='.' if len(trace)<100 else None,linewidth=1.3,
+                    label=f'Run {run} · sweep {sweep+1}')
+    ax.set(xlabel=xlabel,ylabel=ylabel)
+    if technique=='EIS':
+        ax.set_aspect('equal',adjustable='datalim')
+    ax.grid(alpha=.2)
+    if len(ax.lines)<=10:
+        ax.legend(fontsize=8)
+    buf=io.BytesIO()
+    fig.savefig(buf,format='png',dpi=180)
+    return buf.getvalue()
+
+
+def export_bundle(path, session, runs):
+    import zipfile
+    from collections import defaultdict
+    groups=defaultdict(list)
+    selected=set(runs)
+    for row in session.records:
+        if row['run'] in selected:
+            groups[row['run']].append(row)
+    if not groups:
+        raise ValueError('No samples selected for export')
+    path=Path(path)
+    if path.exists():
+        raise FileExistsError(path)
+    def table(rows, fields):
+        stream=io.StringIO(newline='')
+        writer=csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore')
+        writer.writeheader()
+        writer.writerows(rows)
+        return stream.getvalue()
+    fields=[key for key in COLUMNS if key!='arrival_time_s' and
+            any(r.get(key,'')!='' for rows in groups.values() for r in rows)]
+    summary=[]
+    metadata={}
+    for run,rows in groups.items():
+        key=str(run)
+        info=session.run_info.get(key,{})
+        meta=info.get('meta',session.cv_runs.get(key,{}))
+        parameters=info.get('parameters',{})
+        metadata[key]={'firmware':meta,'parameters':parameters,
+                       'started_at':info.get('started_at'),'end':info.get('end','UNKNOWN')}
+        status=info.get('end','UNKNOWN')
+        if not re.fullmatch('[A-Z0-9_]+',status):
+            status='UNKNOWN'
+        entry=dict(run=run,technique=session.technique,samples=len(rows),
+                   sweeps=len({r['sweep'] for r in rows}),end_status=status,
+                   warning_count=info.get('warning_count',''),
+                   adc_rail_samples=session.cv_runs.get(key,{}).get('rails',''))
+        for field,_,_ in FIELDS[session.technique]:
+            if field in parameters:
+                entry[field]=finite(parameters[field])
+        if session.technique in {'CV','LSV'}:
+            for field in ('RTIA_NOMINAL_OHM','RTIA_CALIBRATED_OHM'):
+                if field in meta:
+                    entry[field.lower()]=finite(meta[field])
+            if {'start_mV','peak_mV','steps'}<=entry.keys() and entry['steps']:
+                entry['step_mV']=abs(entry['peak_mV']-entry['start_mV'])*(2 if session.technique=='CV' else 1)/entry['steps']
+        for field in ('current_uA','voltage_V','frequency_hz'):
+            if field in fields:
+                values=[r[field] for r in rows if r[field]!='']
+                if values:
+                    entry['min_'+field]=min(values)
+                    entry['max_'+field]=max(values)
+        summary.append(entry)
+    guide="""Open samples.csv in Excel, Python or MATLAB. runs.csv summarises the selected runs.
+Each run also has a separate CSV in the runs folder. plot.png shows the selected raw traces.
+run and sweep are the original identifiers. Sweep and sample indices start at zero.
+time_ms is device time within a sweep. Group by run and sweep before analysing time.
+potential_mV is the commanded potential. OCP voltage_V is the measured channel.
+EIS uses signed zimag_ohm in the CSV and its negative on the Nyquist plot.
+settings.json contains per-run settings and firmware metadata where available.
+UNKNOWN means no recorded end status. INCOMPLETE means no end message was received yet.
+Check interrupted runs and sample counts before analysis. Blank values mean unavailable.
+Session notes, purpose, imported overlays and dashboard controls are excluded.
+"""
+    # Build before creating the final file. Never replace another export.
+    buf=io.BytesIO()
+    with zipfile.ZipFile(buf,'w',compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('README.txt',guide)
+        archive.writestr('runs.csv',table(summary,list(dict.fromkeys(k for row in summary for k in row))))
+        archive.writestr('samples.csv',table((r for rows in groups.values() for r in rows),fields))
+        for run,rows in groups.items():
+            archive.writestr(f'runs/run_{run:03d}.csv',table(rows,fields))
+        archive.writestr('settings.json',json.dumps(metadata,indent=2,ensure_ascii=False))
+        archive.writestr('plot.png',export_plot(session.technique,groups))
+    with Path(path).open('xb') as stream:
+        stream.write(buf.getbuffer())
+
+
+def legacy_runs(session):
+    """Recover settings only where recorded commands and run markers exist."""
+    runs={}
+    meta={}
+    params={}
+    run=0
+    prefix='CV' if session.technique in {'CV','LSV'} else session.technique
+    for event in session.events:
+        line=event.get('line','')
+        if line.startswith('PC_COMMAND,S,'):
+            params={}
+            try:
+                a=[int(v) for v in line.split(',')[2:]]
+                if prefix=='CV':
+                    values=a[:6]+[a[7]]
+                elif prefix in ('OCP','AMP'):
+                    values=[a[0]/1000,1000/a[1]]
+                    if prefix=='AMP':
+                        values.insert(0,a[2])
+                elif prefix=='CA':
+                    values=[a[0],a[1],a[2]/1000,a[3]]
+                elif prefix=='EIS':
+                    values=[a[0]/1000,a[1]/1000]+a[2:]
+                params=dict(zip((f[0] for f in FIELDS[session.technique]),values))
+            except (ValueError,IndexError,ZeroDivisionError,OverflowError):
+                params={}
+        elif line.startswith('# '+prefix+'_META_') and ',' in line:
+            k,v=line[len('# '+prefix+'_META_'):].split(',',1)
+            meta[k]=v
+            if prefix=='AMP' and run and runs[str(run)]['end']=='UNKNOWN':
+                runs[str(run)]['meta'][k]=v
+        elif line.startswith('# '+prefix+'_RUN_BEGIN'):
+            run+=1
+            runs[str(run)]={'parameters':params,'meta':dict(meta),'end':'UNKNOWN'}
+            params={}
+        elif line.startswith('# '+prefix+'_RUN_END,') and run:
+            runs[str(run)]['end']=line.split(',')[1]
+    return runs
 
 
 def load_session(path, expected=None):
@@ -245,6 +568,9 @@ def load_session(path, expected=None):
         technique=payload['technique']
         if expected and technique!=expected: raise ValueError(f'This recording is {technique}, not {expected}')
         result=Session(technique)
+        result.run_info=payload.get('run_info',{})
+        result.purpose=payload.get('purpose','')
+        result.cv_runs=payload.get('cv_runs',{})
         result.meta=payload['meta'];result.notes=payload['notes'];result.events=payload['events']
         result.warnings=payload['warnings'];result.pending_parameters=payload.get('parameters',{})
         result.plot_settings=payload.get('plot_settings',{})
@@ -255,7 +581,24 @@ def load_session(path, expected=None):
                 row.setdefault(key, '')
                 if row[key]!='': row[key]=integer(row[key]) if key in {'run','sweep','index','adc_code'} else finite(row[key])
             result.records.append(row)
-        result.run=max((row['run'] for row in result.records),default=0)
+        recorded={str(row['run']) for row in result.records}
+        if 'run_info' not in payload:
+            recovered=legacy_runs(result)
+            if len(recorded)==1:
+                key=next(iter(recorded))
+                # Older split files sometimes kept the complete CV + LSV event
+                # log but renumbered a single retained run. Prefer file settings.
+                candidates=list(recovered.values())
+                if technique in {'CV','LSV'}:
+                    candidates=[r for r in candidates if r['meta'].get('ONE_DIR','').split('.')[0]
+                                in ('',str(int(technique=='LSV')))]
+                info=candidates[0] if len(candidates)==1 else {}
+                info['parameters']=info.get('parameters') or result.pending_parameters.copy()
+                info['meta']=result.cv_runs.get(key) or info.get('meta') or result.meta.copy()
+                result.run_info[key]=info
+            elif recorded.issubset(recovered):
+                result.run_info=recovered
+        result.run=max((int(k) for k in recorded.union(result.run_info)),default=0)
         result.state='REVIEW'
         return result
 
@@ -501,14 +844,17 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
     controls={};widgets=[]
     short_labels={'start_hz':'Start frequency (Hz)','stop_hz':'End frequency (Hz)',
                   'points':'Frequency points','amplitude_mVpp':'Excitation (mV p-p)',
-                  'period_ms':'Minimum point interval (ms)','repeats':'Sweeps','log_grid':'Log grid (1=yes)',
+                  'period_ms':'Min. interval (ms)','repeats':'Sweeps','log_grid':'Log grid (1=yes)',
                   'start_mV':'Start (mV)','peak_mV':'Vertex (mV)' if technique=='CV' else 'End (mV)',
-                  'steps':'Points','scan_rate':'Scan rate (mV/s)','delay_ms':'Sample delay (ms)',
+                  'steps':'Points / cycle' if technique=='CV' else 'Points / sweep','scan_rate':'Scan rate (mV/s)','delay_ms':'Sample delay (ms)',
                   'cycles':'Cycles' if technique=='CV' else 'Sweeps','hold_ms':'Initial hold (ms)',
                   'duration_s':'Duration (s)','rate_hz':'Sampling frequency (Hz)',
                   'potential_mV':'Potential (mV)','base_mV':'Initial (mV)','step_mV':'Step (mV)'}
+    sweep=technique in {'CV','LSV'}
     for i,(key,label,default) in enumerate(FIELDS[technique]):
-        column=i%2;row=i//2;x=.725+column*.125;y=.72-row*.065
+        slot=i+1 if sweep and i>=2 else i
+        column=slot%2;row=slot//2;x=.725+column*.125
+        y=.724-row*.055 if sweep else .72-row*.065
         fig.text(x,y+.036,short_labels.get(key,label),fontsize=8.5,color='#526174')
         box=TextBox(fig.add_axes([x,y,.11,.03]),'',initial=str(settings[key]),
                     color='#f5f7fa',hovercolor='#edf2f7')
@@ -519,7 +865,7 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
     widgets.append(port_box)
     control_shift=(4-(len(FIELDS[technique])+1)//2)*.065
     fig.text(.725,.403+control_shift,'Session purpose',fontsize=9,color='#526174')
-    purpose=TextBox(fig.add_axes([.725,.363+control_shift,.235,.032]),'',initial='experiment',
+    purpose=TextBox(fig.add_axes([.725,.363+control_shift,.235,.032]),'',initial=session.purpose or 'experiment',
                     color='#f5f7fa',hovercolor='#edf2f7');widgets.append(purpose)
     fig.text(.725,.333+control_shift,'Session note',fontsize=9,color='#526174')
     note=TextBox(fig.add_axes([.725,.293+control_shift,.235,.032]),'',
@@ -560,10 +906,84 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
             finally: root.destroy()
         return Path(selected) if selected else None
 
-    def add_note(event=None):
-        if note.text.strip(): session.notes.append(note.text.strip());note.set_val('');set_status('Note added')
+    autosave=AutoSave(technique)
+    recovery=fig.text(.075,.026,'Autosave ready  ·  ~/Potentiostat Data/Autosave',fontsize=8,color='#526174')
 
+    def checkpoint(force=False,finish=False):
+        try:
+            count=autosave.poll()
+            autosave.checkpoint(session,plot_state['settings'],force)
+            if finish:
+                count=autosave.finish() or count
+            if count and autosave.enabled:
+                recovery.set_color('#146655')
+                recovery.set_text(f'Autosaved {count} samples  ·  ~/Potentiostat Data/Autosave/{autosave.path.name}')
+                if not finish:
+                    fig.canvas.draw_idle()
+            return True
+        except Exception as exc:
+            recovery.set_color('#ad350e')
+            recovery.set_text('Autosave failed. Use Save session. '+str(exc)[:70])
+            print('[autosave]',exc)
+            fig.canvas.draw_idle()
+            return False
+
+    def toggle_auto(event=None):
+        autosave.enabled=not autosave.enabled
+        auto_button.label.set_text('Autosave on' if autosave.enabled else 'Autosave off')
+        recovery.set_text('Autosave ready  ·  ~/Potentiostat Data/Autosave' if autosave.enabled else 'Autosave off  ·  Use Save session to keep this recording')
+        if autosave.enabled:
+            checkpoint(True)
+        fig.canvas.draw_idle()
+
+    def export(event=None):
+        nonlocal last_save_directory
+        try:
+            if not session.records:
+                raise ValueError('No samples to export')
+            if connection and (awaiting_start or session.state!='IDLE'):
+                raise ValueError('Wait for IDLE before exporting')
+            from matplotlib.backends.qt_compat import QtWidgets as qt
+            parent=getattr(fig.canvas.manager,'window',None)
+            runs=sorted({r['run'] for r in session.records})
+            visible=[r for r in runs if r not in plot_state['settings']['hidden_runs']]
+            choices={f'All runs ({len(runs)})':runs}
+            if visible and visible!=runs:
+                choices[f'Shown runs ({len(visible)})']=visible
+            choices.update({f'Run {r}':[r] for r in runs})
+            choice,ok=qt.QInputDialog.getItem(parent,'Export data',
+                'Raw CSVs, settings and plot. Notes and overlays excluded.\nChoose runs to include',list(choices),0,False)
+            if not ok:
+                return
+            name=datetime.now().strftime('%Y-%m-%d_%H-%M-%S_')+technique+'.zip'
+            selected,_=qt.QFileDialog.getSaveFileName(parent,'Export data ZIP',
+                str(last_save_directory/name),'ZIP archive (*.zip)')
+            if not selected:
+                return
+            path=Path(selected if selected.lower().endswith('.zip') else selected+'.zip')
+            export_bundle(path,session,choices[choice])
+            last_save_directory=path.parent
+            set_status(f'Exported {len(choices[choice])} runs to {path.name}')
+        except FileExistsError:
+            set_status('Export already exists. Choose another filename.')
+        except (ValueError,OSError,RuntimeError,ImportError,KeyError) as exc:
+            set_status('Export failed. '+str(exc))
+
+    def add_note(event=None):
+        if note.text.strip():
+            session.notes.append(note.text.strip())
+            note.set_val('')
+            set_status('Note added')
+            if session.state!='REVIEW':
+                session.purpose=purpose.text
+                autosave.dirty=True
+                checkpoint(True)
+
+    selected_rtia=None
+    resistor_values=None
     def connect(event=None):
+        nonlocal selected_rtia
+        selected_rtia=None
         nonlocal connection,buffer,connect_time,awaiting_start
         nonlocal received_bytes,raw_lines,metadata_timeout_reported
         try:
@@ -592,8 +1012,13 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
             if not session.compatible: raise ValueError('Firmware does not match this experiment script; flash the matching build')
             if session.state!='IDLE' or awaiting_start: raise ValueError('Wait for IDLE, or press Stop before starting')
             values={key:box.text for key,box in controls.items()}
-            command=build_start(technique,values)
+            if sweep:
+                sync_grid()
+                values['steps']=controls['steps'].text
+            command=build_start(technique,values,rtia=selected_rtia,meta=session.meta)
+            session.check_resistor=values==resistor_values
             # Preserve prior records until explicitly saved or cleared by the user.
+            session.purpose=purpose.text
             session.pending_parameters=values
             connection.write(command);awaiting_start=True
             session.events.append({'arrival_time_s':time.monotonic(),'line':'PC_COMMAND,'+command.decode().strip()})
@@ -615,19 +1040,30 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
             path=dialog(True)
             if path:
                 if path.with_suffix('.png').exists(): raise ValueError('PNG already exists; choose a new session name')
+                session.purpose=purpose.text
                 session.plot_settings=dict(plot_state['settings'])
                 save_session(path,session);fig.savefig(path.with_suffix('.png'),dpi=160)
                 last_save_directory=path.parent;set_status(f'Saved {path.name} and PNG')
         except (ValueError,OSError,RuntimeError) as exc:set_status(str(exc))
 
     def review(event=None):
-        nonlocal session,changed
+        nonlocal session,changed,autosave
         try:
             if connection: raise ValueError('Disconnect before reviewing a saved session')
             path=dialog()
             if path:
                 loaded=load_session(path,technique)
                 restored=validate_plot_settings({**plot_state['settings'],**loaded.plot_settings},technique)
+                if not checkpoint(True,True):
+                    set_status('Recovery write failed. Save manually before opening another session.')
+                    autosave=AutoSave(technique)
+                    autosave.dirty=True
+                    return
+                enabled=autosave.enabled
+                autosave=AutoSave(technique)
+                autosave.enabled=enabled
+                recovery.set_text('Reviewing saved data  ·  Original file preserved')
+                purpose.set_val(loaded.purpose or 'experiment')
                 session=loaded;plot_state['settings']=restored;changed=True;set_status(f'Reviewing {path.name}')
         except (ValueError,KeyError,OSError) as exc:set_status(str(exc))
 
@@ -642,9 +1078,94 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
         nonlocal connection
         if connection:
             connection.close();connection=None
+            checkpoint(True)
         set_status('Disconnected; device may still be running. Reconnect to send Stop.')
 
-    buttons=[('Connect',connect,.725,.79),('Disconnect',disconnect,.85,.79),
+    if technique in {'CV','LSV'}:
+        fig.text(.725,.705,'Step size (mV)',fontsize=8.5,color='#526174')
+        step_box=TextBox(fig.add_axes([.725,.669,.11,.03]),'',initial='',
+                         color='#f5f7fa',hovercolor='#edf2f7')
+        widgets.append(step_box)
+        fig.text(.85,.54,'Feedback RTIA',fontsize=8.5,color='#526174')
+        range_button=Button(fig.add_axes([.85,.504,.11,.03]),'Range…',color='#dceaf3')
+        range_button.label.set_fontsize(9)
+        widgets.append(range_button)
+        preview=fig.text(.725,.544,'',fontsize=8,color='#526174',va='top')
+        feedback=fig.text(.075,.067,'',fontsize=9)
+        by_step=False
+
+        def sync_grid():
+            target=controls['steps'] if by_step else step_box
+            # Do not let a derived value take over as the user's input.
+            target.eventson=False
+            try:
+                count,actual=sweep_grid(technique,controls['start_mV'].text,
+                    controls['peak_mV'].text,points=controls['steps'].text,
+                    step_mv=step_box.text if by_step else None)
+                target.set_val(str(count) if by_step else f'{actual:.8g}')
+                return count,actual
+            except ValueError:
+                target.set_val('')
+                raise
+            finally:
+                target.eventson=True
+
+        def refresh_preview(source=None):
+            nonlocal by_step
+            if source in ('step_mv','steps'):
+                by_step=source=='step_mv'
+            preview.set_color('#526174')
+            try:
+                count,actual=sync_grid()
+                values={key:box.text for key,box in controls.items()}
+                rate=bounded(values['scan_rate'],1,1000,'Rate')
+                period=actual*1000/rate
+                rounded=by_step and not math.isclose(actual,finite(step_box.text))
+                spacing=f'Using {actual:.6g} mV' if rounded else f'{actual:.6g} mV/step'
+                lines=[spacing,f'{period:.4g} ms/step']
+                if not 100<=period<=10000:
+                    lines.append('Lower scan rate' if period<100 else 'Raise scan rate')
+                    preview.set_color('#ae390e')
+                elif finite(values['delay_ms'])>period-2:
+                    lines.append('Reduce delay')
+                    preview.set_color('#ae390e')
+                else:
+                    build_start(technique,values)
+                    total=(period*count*integer(values['cycles'])+finite(values['hold_ms']))/1000
+                    lines.append(f'~{total:.5g} s incl. hold')
+                preview.set_text('\n'.join(lines))
+            except ValueError as exc:
+                preview.set_color('#ae390e')
+                preview.set_text(str(exc) if len(str(exc))<=22 else 'Check settings')
+            fig.canvas.draw_idle()
+
+        for key,box in controls.items():
+            box.on_text_change(lambda _,k=key:refresh_preview(k))
+        step_box.on_text_change(lambda _:refresh_preview('step_mv'))
+        refresh_preview()
+        def choose_range(event):
+            nonlocal selected_rtia,resistor_values,by_step
+            if awaiting_start or session.state=='RUNNING':
+                set_status('Wait until the run finishes to change range.')
+                return
+            if not connection or session.state!='IDLE' or not session.compatible:
+                set_status('Connect to idle CV/LSV firmware to choose a range.')
+                return
+            result=range_dialog(getattr(fig.canvas.manager,'window',None),available_rtia(session.meta),selected_rtia)
+            if result is None:
+                return
+            selected_rtia,preset=result
+            if preset:
+                by_step=False
+                resistor_values=dict(zip(controls,map(str,[-50,50,40,10,10,1,500])))
+                for key,value in resistor_values.items():
+                    controls[key].set_val(value)
+            draw()
+            set_status('Settings ready for the next Start. No command sent.')
+        range_button.on_clicked(choose_range)
+
+    buttons=[('Autosave on',toggle_auto,.725,.018),('Export data',export,.85,.018),
+             ('Connect',connect,.725,.79),('Disconnect',disconnect,.85,.79),
              ('Start',start,.725,.452+control_shift),('Stop',stop,.85,.452+control_shift),
              ('Add note',add_note,.725,.237+control_shift),('Save session',save,.85,.237+control_shift),
              ('Review',review,.725,.185+control_shift),('Overlay',overlay,.85,.185+control_shift)]
@@ -652,6 +1173,7 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
         color=accent if label in {'Start','Save session','Connect'} else '#e8eef5'
         button=Button(fig.add_axes([x,y,.11,.035]),label,color=color,hovercolor=accent if label in {'Start','Save session','Connect'} else '#dce7f5')
         button.label.set_fontsize(9)
+        if label=='Autosave on': auto_button=button
         if label in {'Start','Save session','Connect'}: button.label.set_color('white')
         button.on_clicked(callback);widgets.append(button)
 
@@ -708,6 +1230,9 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
             ax.set_prop_cycle(color=[accent]+[c for c in PALETTE if c!=accent])
             trace={'linewidth':1.5,'marker':'.' if opts['style']!='Line' else None,
                    'linestyle':'None' if opts['style']=='Points' else '-','markersize':4}
+            if phase_ax:
+                # Clear shared frequency axes on a linear scale before resetting limits.
+                time_ax.set_xscale('linear')
             if time_ax:time_ax.clear()
             if phase_ax:phase_ax.clear()
             if technique=='EIS':
@@ -786,6 +1311,22 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
                 if plot_state['time_view']:
                     time_ax.set_xlim(*plot_state['time_view'][0]);time_ax.set_ylim(*plot_state['time_view'][1])
             subtitle.set_text('Portable potentiostat · '+('display average: '+str(opts['average_samples'])+' samples' if opts['average_samples']>1 else 'raw trace')+' · all raw samples retained')
+        if technique in {'CV','LSV'}:
+            options=available_rtia(session.meta)
+            if not connection or session.state=='UNKNOWN':
+                caption='Range…'
+            elif not options:
+                caption='Fixed · setup…'
+            else:
+                caption=f'{(selected_rtia or 10000)/1000:g} kΩ  ▾'
+            range_button.label.set_text(caption)
+            message,warning=cv_feedback(session)
+            if not message and options:
+                message='Select RTIA for the next run. Click the range for a resistor check.'
+            elif not message and connection and session.state=='IDLE':
+                message='Fixed RTIA firmware. Flash CV/LSV R4 for adjustable range.'
+            feedback.set_text(message)
+            feedback.set_color('#ae390e' if warning else '#245575')
         visible_runs={r['run'] for r in session.records if r['run'] not in plot_state['settings']['hidden_runs']}
         lines=[f'{len(session.records)} raw samples · {len(visible_runs)} runs shown',f'{len(session.warnings)} warnings',
                f'UART {args.baud} baud · {session.state}']
@@ -826,6 +1367,9 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
     def tick(frame):
         nonlocal buffer,connection,changed,awaiting_start
         nonlocal received_bytes,raw_lines,metadata_timeout_reported
+        force_save=False
+        before=len(session.records)
+        incoming=b""
         if connection:
             try:
                 incoming=connection.read(min(connection.in_waiting,65536))
@@ -840,6 +1384,13 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
                         raw_lines+=1
                     try:session.feed(text)
                     except (ValueError,UnicodeError) as exc:session.warnings.append(str(exc))
+                    if '_RUN_END,' in text:
+                        force_save=True
+                    if text=='# CV_RUN_BEGIN' and selected_rtia is not None:
+                        if session.meta.get('RTIA_NOMINAL_OHM')!=str(selected_rtia):
+                            session.cv_runs[str(session.run)]['mismatch']=True
+                            session.warnings.append('RTIA selection not confirmed by firmware')
+                            set_status('RTIA mismatch. Check firmware and saved metadata.')
                     if '_STATE,' in text or '_RUN_BEGIN' in text or '_ERROR,' in text:awaiting_start=False
                     if '_STATE,' in text:
                         set_status(f'{session.state} — {technique}; {len(session.warnings)} warnings')
@@ -855,6 +1406,11 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
                         set_status(f'UART received {received_bytes} bytes, but {technique} schema is {schema}. Check flashed image and baud; see [UART] lines.')
             except (serial.SerialException,OSError,ValueError,UnicodeError) as exc:
                 connection.close();connection=None;session.warnings.append('Connection lost: '+str(exc));set_status('Connection lost: '+str(exc))
+                force_save=True
+        if len(session.records)>before or force_save or (connection and incoming and session.records):
+            autosave.dirty=True
+            session.purpose=purpose.text
+        checkpoint(force_save)
         if changed:draw();changed=False
         return []
 
@@ -863,6 +1419,10 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
             try:connection.write(b'X\n');connection.flush()
             except (serial.SerialException,OSError):pass
             connection.close()
+        if session.state!='REVIEW' and session.records:
+            session.purpose=purpose.text
+            autosave.dirty=True
+        checkpoint(True,True)
     fig.canvas.mpl_connect('close_event',close)
     animation=FuncAnimation(fig,tick,interval=150,cache_frame_data=False)
     fig._ec_keepalive=(animation,widgets)

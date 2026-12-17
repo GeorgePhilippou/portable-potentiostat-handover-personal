@@ -19,6 +19,7 @@ void writeNewLine(void){putchar('\\n');}
 '''
   for sig in ['void writeUIntUART(', 'void writeStringUART(', 'void writeFloatPlainUART(', 'void writeFloatUART(']:source+=function(support,sig)+'\n'
   source+=function(ramp,'static AD5940Err RampDacRegUpdate(')+'\n'
+  source+=main[main.index('extern uint32_t cv_adc_rails'):main.index('static void WriteSweepMetadata')]
   source+=function(main,'static void WriteSweepMetadata(')+'\n'+function(main,'static void CVRecords(')+'\n'
   source+='''int main(int argc,char**argv){
   AppRAMPCfg.RampStartVolt=200;AppRAMPCfg.RampPeakVolt=-200;
@@ -28,6 +29,7 @@ void writeNewLine(void){putchar('\\n');}
   AppRAMPCfg.DACCodePerStep=(400.0f/(AppRAMPCfg.StepNumber/(argc>1?1:2)))/DAC12BITVOLT_1LSB;
   AppRAMPCfg.CurrRampCode=200/DAC12BITVOLT_1LSB;AppRAMPCfg.bDACCodeInc=bFALSE;
   AppRAMPCfg.RampState=RAMP_STATE0;
+  AppRAMPCfg.LPTIARtiaSel=LPTIARTIA_100K;
   WriteSweepMetadata(&AppRAMPCfg);puts("# CV_RUN_BEGIN");puts("# CV_SWEEP_BEGIN,0");
   for(unsigned i=0;i<AppRAMPCfg.StepNumber;i++){
    uint32_t dac;assert(RampDacRegUpdate(&dac)==AD5940ERR_OK);
@@ -48,6 +50,8 @@ void writeNewLine(void){putchar('\\n');}
     output=subprocess.run([str(exe),*args],capture_output=True,text=True,check=True).stdout
     session=ec.Session(technique)
     for line in output.splitlines():session.feed(line)
+    self.assertEqual(session.meta['RTIA_NOMINAL_OHM'],'100000')
+    self.assertEqual(len(ec.available_rtia(session.meta)),19)
     self.assertTrue(session.compatible);self.assertFalse(session.warnings);self.assertEqual(len(session.records),count)
     self.assertEqual(session.records[0]['potential_mV'],-190)
     self.assertEqual(session.records[-1]['potential_mV'],200 if technique=='LSV' else -200)

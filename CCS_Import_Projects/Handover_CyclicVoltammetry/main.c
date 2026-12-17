@@ -436,9 +436,35 @@ static void ReportPotentialDiagnostic(float raw_bias_cmd_mv, uint32_t vbias12, u
 
 /* Emit only conventional electrochemical potentials to the dashboard. The raw
  * AD5941 values remain private to the firmware/DAC layer. */
+extern uint32_t cv_adc_rails;
+/* Optional ninth Start argument in ohms. Legacy commands use 10 kOhm. */
+static const struct { uint32_t ohms; uint8_t selector; } cv_ranges[] = {
+    {1000UL, LPTIARTIA_1K},
+    {2000UL, LPTIARTIA_2K},
+    {3000UL, LPTIARTIA_3K},
+    {4000UL, LPTIARTIA_4K},
+    {6000UL, LPTIARTIA_6K},
+    {8000UL, LPTIARTIA_8K},
+    {10000UL, LPTIARTIA_10K},
+    {12000UL, LPTIARTIA_12K},
+    {16000UL, LPTIARTIA_16K},
+    {20000UL, LPTIARTIA_20K},
+    {24000UL, LPTIARTIA_24K},
+    {30000UL, LPTIARTIA_30K},
+    {32000UL, LPTIARTIA_32K},
+    {40000UL, LPTIARTIA_40K},
+    {48000UL, LPTIARTIA_48K},
+    {64000UL, LPTIARTIA_64K},
+    {85000UL, LPTIARTIA_85K},
+    {96000UL, LPTIARTIA_96K},
+    {100000UL, LPTIARTIA_100K},
+};
+#define CV_RANGE_COUNT (sizeof cv_ranges / sizeof cv_ranges[0])
+
 static void WriteSweepMetadata(const AppRAMPCfg_Type *pRampCfg)
 {
-    writeStringUART("# CV_META_BUILD_ID,HANDOVER_2026_10_13_CV_LSV_R3");
+    uint8_t i;
+    writeStringUART("# CV_META_BUILD_ID,HANDOVER_2026_12_17_CV_LSV_R4");
     writeNewLine();
     writeStringUART("# CV_META_SCHEMA,MSP430_CV_UART_V1");
     writeNewLine();
@@ -460,6 +486,21 @@ static void WriteSweepMetadata(const AppRAMPCfg_Type *pRampCfg)
     writeFloatUART(pRampCfg->SampleDelay);
     writeStringUART("# CV_META_VZERO_MV,");
     writeFloatUART(pRampCfg->VzeroStart);
+    writeStringUART("# CV_META_RTIA_OPTIONS_OHM,");
+    for (i = 0; i < CV_RANGE_COUNT; ++i)
+    {
+        if (i) writeChar(',');
+        writeUIntUART(cv_ranges[i].ohms);
+    }
+    writeNewLine();
+    for (i = 0; i < CV_RANGE_COUNT; ++i)
+        if (cv_ranges[i].selector == pRampCfg->LPTIARtiaSel)
+        {
+            writeStringUART("# CV_META_RTIA_NOMINAL_OHM,");
+            writeUIntUART(cv_ranges[i].ohms);
+            writeNewLine();
+            break;
+        }
     writeStringUART("# CV_META_RTIA_CALIBRATED_OHM,");
     writeFloatUART(pRampCfg->RtiaValue.Magnitude);
     writeStringUART("# CV_META_POTENTIAL_CONVENTION,E_WE_MINUS_E_RE");
@@ -493,6 +534,9 @@ static void CVStop(const char *reason)
     P2OUT |= BIT3; /* Restore switch default; P2.3 is unused on Version 2. */
     if (cv_running)
     {
+        writeStringUART("# CV_ADC_RAIL_SAMPLES,");
+        writeUIntUART(cv_adc_rails);
+        writeNewLine();
         writeStringUART("# CV_RUN_END,");
         writeStringUART(reason);
         writeNewLine();
@@ -504,13 +548,15 @@ static void CVStop(const char *reason)
 static void CVStart(int32_t *a, uint8_t argc, AppRAMPCfg_Type *cfg)
 {
     float duration, period;
+    uint8_t range;
+    int32_t requested = argc == 9 ? a[8] : 10000L;
     if (!cv_platform_ready)
     {
         CVError("PLATFORM_NOT_READY");
         CVShowState("FAULT");
         return;
     }
-    if (argc != 8 || cv_running || a[0] < -800 || a[0] > 800 || a[1] < -800 || a[1] > 800 ||
+    if ((argc != 8 && argc != 9) || cv_running || a[0] < -800 || a[0] > 800 || a[1] < -800 || a[1] > 800 ||
         a[0] == a[1] || a[2] < 4 || a[2] > 2000 || a[3] < 1 || a[3] > 1000 || a[4] < 1 ||
         a[5] < 1 || a[5] > 100 || (a[6] != 0 && a[6] != 1) || a[7] < 0 || a[7] > 60000 ||
         (!a[6] && a[2] % 2))
@@ -526,6 +572,16 @@ static void CVStart(int32_t *a, uint8_t argc, AppRAMPCfg_Type *cfg)
         CVError("INVALID_STEP_PERIOD_OR_SAMPLE_DELAY");
         return;
     }
+    for (range = 0; range < CV_RANGE_COUNT; ++range)
+        if (requested == (int32_t)cv_ranges[range].ohms) break;
+    if (range == CV_RANGE_COUNT)
+    {
+        CVError("INVALID_RTIA");
+        return;
+    }
+    cfg->LPTIARtiaSel = cv_ranges[range].selector;
+    cfg->RtiaValue.Magnitude = 0.0f;
+    cv_adc_rails = 0;
     cfg->RampStartVolt = -(float)a[0];
     cfg->RampPeakVolt = -(float)a[1];
     cfg->StepNumber = (uint32_t)a[2];
