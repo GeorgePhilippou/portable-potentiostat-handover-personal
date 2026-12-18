@@ -31,17 +31,20 @@ class Exports(unittest.TestCase):
                     session.feed(sample)
                     session.feed(f'# {prefix}_RUN_END,COMPLETED')
                 session.notes=['PRIVATE']
+                session.run_notes={'1':['Hidden'], '2':['Test µA']}
                 session.purpose='PRIVATE'
                 session.plot_settings={'hidden_runs':[1],'average_samples':5}
                 loaded=ec.load_session(ec.save_session(self.folder/(tech+'.csv'),session))
                 self.assertEqual(len(loaded.records),2)
                 self.assertEqual(loaded.run_info,session.run_info)
+                self.assertEqual(loaded.run_notes,session.run_notes)
                 if tech=='AMP':
                     self.assertEqual(loaded.run_info['1']['meta']['POTENTIAL_MV'],'100')
                 path=self.folder/(tech+'.zip')
                 ec.export_bundle(path,loaded,[2])
                 with zipfile.ZipFile(path) as z:
                     self.assertIsNone(z.testzip())
+                    self.assertNotIn('notes.txt',z.namelist())
                     self.assertNotIn('runs/run_001.csv',z.namelist())
                     self.assertEqual(z.read('runs/run_002.csv'),z.read('samples.csv'))
                     self.assertTrue(z.read('plot.png').startswith(b'\x89PNG'))
@@ -51,6 +54,51 @@ class Exports(unittest.TestCase):
                     self.assertEqual([r['run'] for r in rows],['2'])
                 with self.assertRaises(FileExistsError):
                     ec.export_bundle(path,loaded,[1,2])
+
+    def test_optional_notes_and_autosave(self):
+        session=ec.Session('CV')
+        session.notes=['Whole session']
+        session.run_notes={'1':['Do not share'], '2':['Second run','Line one\n4 kΩ · µA']}
+        for run in range(2):
+            session.feed('# CV_RUN_BEGIN')
+            session.feed('CV,0,0,10,0,0')
+            session.feed('# CV_RUN_END,COMPLETED')
+        auto=ec.AutoSave('CV',self.folder)
+        auto.dirty=True
+        auto.checkpoint(session,{},True)
+        auto.finish()
+        loaded=ec.load_session(auto.path)
+        self.assertEqual(loaded.notes,session.notes)
+        self.assertEqual(loaded.run_notes,session.run_notes)
+        for whole,per_run in [(False,False),(True,False),(False,True),(True,True)]:
+            path=self.folder/f'{whole}-{per_run}.zip'
+            ec.export_bundle(path,loaded,[2],include_session_notes=whole,include_run_notes=per_run)
+            with zipfile.ZipFile(path) as z:
+                self.assertEqual('notes.txt' in z.namelist(),whole or per_run)
+                body=z.read('notes.txt').decode() if whole or per_run else ''
+                self.assertEqual('Whole session' in body,whole)
+                self.assertEqual('Second run' in body,per_run)
+                self.assertEqual('Line one\n4 kΩ · µA' in body,per_run)
+                self.assertNotIn('Do not share',body)
+                self.assertNotIn(b'Second run',z.read('settings.json'))
+
+    def test_notes_on_existing_session(self):
+        session=ec.Session('OCP')
+        session.notes=['Original']
+        session.feed('# OCP_RUN_BEGIN')
+        session.feed('OCP,0,100,0.4')
+        path=ec.save_session(self.folder/'old.csv',session)
+        header,data=path.read_text().split('\n',1)
+        payload=json.loads(header[2:])
+        payload.pop('run_notes')
+        path.write_text('# '+json.dumps(payload)+'\n'+data)
+        old=ec.load_session(path)
+        self.assertEqual(old.run_notes,{})
+        self.assertEqual(old.notes,['Original'])
+        old.run_notes['1']=['Added during review']
+        copy=ec.load_session(ec.save_session(self.folder/'copy.csv',old))
+        self.assertEqual(copy.run_notes,old.run_notes)
+        self.assertEqual(ec.load_session(path).run_notes,{})
 
     def test_recovery(self):
         session=ec.Session('CV')
@@ -113,12 +161,15 @@ class Exports(unittest.TestCase):
             anim,widgets=fig._ec_keepalive
             buttons={w.label.get_text():w for w in widgets}
             anim._func(0)
+            with patch.object(ec,'note_dialog',return_value=(1,'Bench test')):
+                buttons['Run notes']._observers.process('clicked',None)
             auto.pending.result()
+            self.assertEqual(ec.load_session(auto.path).run_notes,{'1':['Bench test']})
             self.assertEqual(ec.load_session(auto.path).records[0]['voltage_V'],.1)
             buttons['Autosave on']._observers.process('clicked',None)
             self.assertFalse(auto.enabled)
             path=self.folder/'button.zip'
-            with patch.object(qt.QInputDialog,'getItem',return_value=('Run 1',True)),patch.object(qt.QFileDialog,'getSaveFileName',return_value=(str(path),'')):
+            with patch.object(ec,'export_dialog',return_value=([1],False,False)),patch.object(qt.QFileDialog,'getSaveFileName',return_value=(str(path),'')):
                 buttons['Export data']._observers.process('clicked',None)
             self.assertTrue(zipfile.is_zipfile(path))
             auto.finish()

@@ -101,7 +101,10 @@ def available_rtia(meta):
         return []
 
 
-def range_dialog(parent, options, selected):
+RANGE_BUILDS={'CV':'CV/LSV R4','LSV':'CV/LSV R4','AMP':'Amperometry R5','CA':'Chronoamperometry R4'}
+
+
+def range_dialog(parent, options, selected, technique='CV'):
     from matplotlib.backends.qt_compat import QtWidgets as qt
     dialog=qt.QDialog(parent)
     dialog.setWindowTitle('Current range')
@@ -116,23 +119,28 @@ def range_dialog(parent, options, selected):
     layout.addWidget(qt.QLabel(
         'Lower RTIA for larger currents. Higher RTIA for smaller signals.\n'
         'Estimates assume 0.9 V across RTIA. Actual headroom can differ.'
-        if options else 'Fixed by firmware. Flash CV/LSV R4 to select RTIA.'))
-    preset=qt.QCheckBox('Resistor check  ·  −50 to +50 mV at 10 mV/s')
-    layout.addWidget(preset)
-    layout.addWidget(qt.QLabel('40 steps, 10 ms delay, 500 ms hold, one sweep.\n'
-                               'This replaces the sweep fields. Press Start separately.'))
+        if options else f'Fixed by firmware. Flash {RANGE_BUILDS[technique]} to select RTIA.'))
+    preset=None
+    if technique in {'CV','LSV'}:
+        preset=qt.QCheckBox('Resistor check  ·  −50 to +50 mV at 10 mV/s')
+        layout.addWidget(preset)
+        layout.addWidget(qt.QLabel('40 steps, 10 ms delay, 500 ms hold, one sweep.\n'
+                                   'This replaces the sweep fields. Press Start separately.'))
+    else:
+        layout.addWidget(qt.QLabel('Applies on the next Start. Check the peak current, including the initial transient.'))
     standard=getattr(qt.QDialogButtonBox,'StandardButton',qt.QDialogButtonBox)
     buttons=qt.QDialogButtonBox(standard.Ok | standard.Cancel)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
     if dialog.exec()==getattr(qt.QDialog,'DialogCode',qt.QDialog).Accepted:
-        return combo.currentData(),preset.isChecked()
+        return combo.currentData(),bool(preset and preset.isChecked())
 
 
-def cv_feedback(session):
+def current_feedback(session):
     """Assess raw samples using only the calibration reported for this run."""
-    data=session.cv_runs.get(str(session.run),{})
+    info=session.run_info.get(str(session.run),{})
+    data=session.cv_runs.get(str(session.run),info.get('meta',{}))
     rows=[r for r in session.records if r['run']==session.run]
     if not rows:
         return '',False
@@ -144,12 +152,12 @@ def cv_feedback(session):
         rtia=0
     if rtia>0:
         label+=f'   ·   calibrated RTIA {rtia/1000:.4g} kΩ'
-    if data.get('mismatch'):
+    if info.get('range_mismatch') or data.get('mismatch'):
         return label+'   ·   RTIA mismatch. Check firmware.',True
     if data.get('rails'):
         return label+f"   ·   {data['rails']} ADC rail samples. Reduce RTIA or span.",True
     if rtia>0 and peak*rtia>=810000:
-        return label+'   ·   Near range limit. Reduce RTIA or span.',True
+        return label+'   ·   Near range limit. Reduce RTIA.',True
     if data.get('resistor') and len(rows)>=10 and rtia>0:
         x=[r['potential_mV'] for r in rows]
         y=[r['current_uA'] for r in rows]
@@ -162,6 +170,9 @@ def cv_feedback(session):
         else:
             label+='   ·   No reliable linear fit yet'
     return label,False
+
+
+cv_feedback=current_feedback  # Compatibility for scripts using the previous CV helper.
 
 
 def build_start(technique, values, *, rtia=None, meta=None):
@@ -180,10 +191,6 @@ def build_start(technique, values, *, rtia=None, meta=None):
         if not 100 <= period <= 10000 or delay > period-2:
             raise ValueError('Choose a step period of 100–10000 ms, with sample delay at least 2 ms shorter')
         args=[start,peak,steps,rate,delay,cycles,one_dir,hold]
-        if rtia is not None:
-            if integer(rtia) not in available_rtia(meta or {}):
-                raise ValueError('Range unavailable on this firmware. Reconnect and check RTIA.')
-            args.append(integer(rtia))
     elif technique in {'AMP','OCP'}:
         duration=duration_ms(values['duration_s'])
         rate=finite(values['rate_hz'])
@@ -207,6 +214,10 @@ def build_start(technique, values, *, rtia=None, meta=None):
               bounded(values['period_ms'],500,10000,'Point interval ms'),
               bounded(values['repeats'],1,10,'Sweeps'),bounded(values['log_grid'],0,1,'Log grid')]
     else: raise ValueError('Unknown technique')
+    if rtia is not None:
+        if technique not in RANGE_BUILDS or integer(rtia) not in available_rtia(meta or {}):
+            raise ValueError('Range unavailable on this firmware. Reconnect and check RTIA.')
+        args.append(integer(rtia))
     return ('S,'+','.join(map(str,args))+'\n').encode('ascii')
 
 
@@ -217,6 +228,7 @@ class Session:
         self.records=[]
         self.events=[]
         self.notes=[]
+        self.run_notes={}
         self.warnings=[]
         self.run_info={}
         self.purpose=''
@@ -256,6 +268,10 @@ class Session:
                 self.run_info[str(self.run)]={'parameters':dict(self.pending_parameters),
                     'meta':dict(self.meta),'end':'INCOMPLETE','warning_start':len(self.warnings),
                     'started_at':datetime.now().astimezone().isoformat()}
+                if prefix=='AMP' and available_rtia(self.meta):
+                    for key in ('RTIA_NOMINAL_OHM','RTIA_CALIBRATED_OHM'):
+                        self.meta.pop(key,None)
+                        self.run_info[str(self.run)]['meta'].pop(key,None)
                 if prefix=='CV':
                     self.cv_runs[str(self.run)]={**self.meta,'resistor':self.check_resistor}
                     self.check_resistor=False
@@ -344,7 +360,7 @@ def save_session(path, session):
     path.parent.mkdir(parents=True,exist_ok=True)
     payload={'format':'EC_HANDOVER_SESSION_V1','technique':session.technique,'meta':session.meta,
              'run_info':session.run_info,'purpose':session.purpose,
-             'cv_runs':session.cv_runs,'notes':session.notes,'events':session.events,'warnings':session.warnings,
+             'cv_runs':session.cv_runs,'notes':session.notes,'run_notes':session.run_notes,'events':session.events,'warnings':session.warnings,
              'parameters':session.pending_parameters,'plot_settings':session.plot_settings,'saved_at':datetime.now().astimezone().isoformat()}
     # Exclusive creation protects an existing recording, even after a dialog selects it.
     with path.open('x',newline='',encoding='utf-8') as stream:
@@ -441,7 +457,110 @@ def export_plot(technique, groups):
     return buf.getvalue()
 
 
-def export_bundle(path, session, runs):
+def notes_text(session, runs, include_session=False, include_runs=False):
+    """Render only notes explicitly selected for sharing, in original run order."""
+    sections=[]
+    def section(title, entries):
+        if entries:
+            body='\n\n'.join(f'{n}. {text}' for n,text in enumerate(entries,1))
+            sections.append(f'{title}\n{body}')
+    if include_session:
+        section('Session notes',session.notes)
+    if include_runs:
+        for run in sorted(set(runs)):
+            section(f'Run {run}',session.run_notes.get(str(run),[]))
+    return '\n\n'.join(sections)
+
+
+def note_dialog(parent, session):
+    from matplotlib.backends.qt_compat import QtWidgets as qt
+    from collections import Counter
+    dialog=qt.QDialog(parent)
+    dialog.setWindowTitle('Session and run notes')
+    dialog.resize(500,400)
+    layout=qt.QVBoxLayout(dialog)
+    layout.addWidget(qt.QLabel('Attach note to'))
+    target=qt.QComboBox()
+    target.addItem('Whole session',None)
+    counts=Counter(r['run'] for r in session.records)
+    runs=set(counts).union(int(k) for k in session.run_info)
+    for run in sorted(runs,reverse=True):
+        info=session.run_info.get(str(run),{})
+        description=f'Run {run}  ·  {counts[run]} samples'
+        rtia=info.get('meta',{}).get('RTIA_NOMINAL_OHM')
+        if rtia:
+            description+=f'  ·  RTIA {rtia} Ω'
+        target.addItem(description,run)
+    layout.addWidget(target)
+    history=qt.QPlainTextEdit()
+    history.setReadOnly(True)
+    history.setPlaceholderText('No notes for this selection yet.')
+    layout.addWidget(history)
+    layout.addWidget(qt.QLabel('New note'))
+    entry=qt.QPlainTextEdit()
+    entry.setPlaceholderText('Record an observation, sample ID or change to the setup.')
+    layout.addWidget(entry)
+    standard=getattr(qt.QDialogButtonBox,'StandardButton',qt.QDialogButtonBox)
+    buttons=qt.QDialogButtonBox(standard.Ok | standard.Cancel)
+    submit=buttons.button(standard.Ok)
+    submit.setText('Add note')
+    submit.setEnabled(False)
+    entry.textChanged.connect(lambda:submit.setEnabled(bool(entry.toPlainText().strip())))
+    def show_history():
+        run=target.currentData()
+        history.setPlainText(notes_text(session,[] if run is None else [run],run is None,run is not None))
+    target.currentIndexChanged.connect(show_history)
+    target.setCurrentIndex(1 if runs else 0)
+    show_history()
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    entry.setFocus()
+    if dialog.exec()==getattr(qt.QDialog,'DialogCode',qt.QDialog).Accepted:
+        return target.currentData(),entry.toPlainText().strip()
+
+
+def export_dialog(parent, session, choices):
+    from matplotlib.backends.qt_compat import QtWidgets as qt
+    dialog=qt.QDialog(parent)
+    dialog.setWindowTitle('Export data')
+    dialog.resize(490,360)
+    layout=qt.QVBoxLayout(dialog)
+    layout.addWidget(qt.QLabel('Include raw data, settings and plot for'))
+    scope=qt.QComboBox()
+    scope.addItems(list(choices))
+    layout.addWidget(scope)
+    whole=qt.QCheckBox('Include session notes (may describe other runs)')
+    whole.setEnabled(bool(session.notes))
+    per_run=qt.QCheckBox('Include notes for selected runs')
+    layout.addWidget(whole)
+    layout.addWidget(per_run)
+    layout.addWidget(qt.QLabel('Notes preview'))
+    preview=qt.QPlainTextEdit()
+    preview.setReadOnly(True)
+    preview.setPlaceholderText('No notes will be shared.')
+    layout.addWidget(preview)
+    def refresh():
+        runs=choices[scope.currentText()]
+        per_run.setEnabled(any(session.run_notes.get(str(r)) for r in runs))
+        if not per_run.isEnabled():
+            per_run.setChecked(False)
+        preview.setPlainText(notes_text(session,runs,whole.isChecked(),per_run.isChecked()))
+    scope.currentIndexChanged.connect(refresh)
+    whole.toggled.connect(refresh)
+    per_run.toggled.connect(refresh)
+    refresh()
+    standard=getattr(qt.QDialogButtonBox,'StandardButton',qt.QDialogButtonBox)
+    buttons=qt.QDialogButtonBox(standard.Ok | standard.Cancel)
+    buttons.button(standard.Ok).setText('Choose ZIP file…')
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    if dialog.exec()==getattr(qt.QDialog,'DialogCode',qt.QDialog).Accepted:
+        return choices[scope.currentText()],whole.isChecked(),per_run.isChecked()
+
+
+def export_bundle(path, session, runs, *, include_session_notes=False, include_run_notes=False):
     import zipfile
     from collections import defaultdict
     groups=defaultdict(list)
@@ -481,10 +600,11 @@ def export_bundle(path, session, runs):
         for field,_,_ in FIELDS[session.technique]:
             if field in parameters:
                 entry[field]=finite(parameters[field])
-        if session.technique in {'CV','LSV'}:
+        if session.technique in RANGE_BUILDS:
             for field in ('RTIA_NOMINAL_OHM','RTIA_CALIBRATED_OHM'):
                 if field in meta:
                     entry[field.lower()]=finite(meta[field])
+        if session.technique in {'CV','LSV'}:
             if {'start_mV','peak_mV','steps'}<=entry.keys() and entry['steps']:
                 entry['step_mV']=abs(entry['peak_mV']-entry['start_mV'])*(2 if session.technique=='CV' else 1)/entry['steps']
         for field in ('current_uA','voltage_V','frequency_hz'):
@@ -503,12 +623,16 @@ EIS uses signed zimag_ohm in the CSV and its negative on the Nyquist plot.
 settings.json contains per-run settings and firmware metadata where available.
 UNKNOWN means no recorded end status. INCOMPLETE means no end message was received yet.
 Check interrupted runs and sample counts before analysis. Blank values mean unavailable.
-Session notes, purpose, imported overlays and dashboard controls are excluded.
+Session purpose, imported overlays and dashboard controls are excluded.
 """
+    shared=notes_text(session,groups,include_session_notes,include_run_notes)
+    guide+=('See notes.txt for the notes selected for sharing.\n' if shared else 'No notes were shared.\n')
     # Build before creating the final file. Never replace another export.
     buf=io.BytesIO()
     with zipfile.ZipFile(buf,'w',compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('README.txt',guide)
+        if shared:
+            archive.writestr('notes.txt',shared+'\n')
         archive.writestr('runs.csv',table(summary,list(dict.fromkeys(k for row in summary for k in row))))
         archive.writestr('samples.csv',table((r for rows in groups.values() for r in rows),fields))
         for run,rows in groups.items():
@@ -570,6 +694,7 @@ def load_session(path, expected=None):
         result=Session(technique)
         result.run_info=payload.get('run_info',{})
         result.purpose=payload.get('purpose','')
+        result.run_notes=payload.get('run_notes',{})
         result.cv_runs=payload.get('cv_runs',{})
         result.meta=payload['meta'];result.notes=payload['notes'];result.events=payload['events']
         result.warnings=payload['warnings'];result.pending_parameters=payload.get('parameters',{})
@@ -864,6 +989,8 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
                      color='#f5f7fa',hovercolor='#edf2f7')
     widgets.append(port_box)
     control_shift=(4-(len(FIELDS[technique])+1)//2)*.065
+    if technique=='CA':
+        control_shift-=.065
     fig.text(.725,.403+control_shift,'Session purpose',fontsize=9,color='#526174')
     purpose=TextBox(fig.add_axes([.725,.363+control_shift,.235,.032]),'',initial=session.purpose or 'experiment',
                     color='#f5f7fa',hovercolor='#edf2f7');widgets.append(purpose)
@@ -951,33 +1078,52 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
             if visible and visible!=runs:
                 choices[f'Shown runs ({len(visible)})']=visible
             choices.update({f'Run {r}':[r] for r in runs})
-            choice,ok=qt.QInputDialog.getItem(parent,'Export data',
-                'Raw CSVs, settings and plot. Notes and overlays excluded.\nChoose runs to include',list(choices),0,False)
-            if not ok:
+            add_note()
+            selection=export_dialog(parent,session,choices)
+            if selection is None:
                 return
+            selected_runs,share_session,share_runs=selection
             name=datetime.now().strftime('%Y-%m-%d_%H-%M-%S_')+technique+'.zip'
             selected,_=qt.QFileDialog.getSaveFileName(parent,'Export data ZIP',
                 str(last_save_directory/name),'ZIP archive (*.zip)')
             if not selected:
                 return
             path=Path(selected if selected.lower().endswith('.zip') else selected+'.zip')
-            export_bundle(path,session,choices[choice])
+            export_bundle(path,session,selected_runs,include_session_notes=share_session,
+                          include_run_notes=share_runs)
             last_save_directory=path.parent
-            set_status(f'Exported {len(choices[choice])} runs to {path.name}')
+            set_status(f'Exported {len(selected_runs)} runs to {path.name}')
         except FileExistsError:
             set_status('Export already exists. Choose another filename.')
         except (ValueError,OSError,RuntimeError,ImportError,KeyError) as exc:
             set_status('Export failed. '+str(exc))
 
+    def store_note(run, text):
+        if not text:
+            return
+        if run is None:
+            session.notes.append(text)
+            message='Session note added'
+        else:
+            session.run_notes.setdefault(str(run),[]).append(text)
+            message=f'Note added to Run {run}'
+        session.purpose=purpose.text
+        autosave.dirty=True
+        checkpoint(True)
+        if session.state=='REVIEW':
+            message+=' · Save session under a new name to keep an annotated copy'
+        set_status(message)
+
     def add_note(event=None):
-        if note.text.strip():
-            session.notes.append(note.text.strip())
+        text=note.text.strip()
+        if text:
             note.set_val('')
-            set_status('Note added')
-            if session.state!='REVIEW':
-                session.purpose=purpose.text
-                autosave.dirty=True
-                checkpoint(True)
+            store_note(None,text)
+
+    def run_notes(event=None):
+        result=note_dialog(getattr(fig.canvas.manager,'window',None),session)
+        if result is not None:
+            store_note(*result)
 
     selected_rtia=None
     resistor_values=None
@@ -1063,6 +1209,7 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
                 autosave=AutoSave(technique)
                 autosave.enabled=enabled
                 recovery.set_text('Reviewing saved data  ·  Original file preserved')
+                note.set_val('')
                 purpose.set_val(loaded.purpose or 'experiment')
                 session=loaded;plot_state['settings']=restored;changed=True;set_status(f'Reviewing {path.name}')
         except (ValueError,KeyError,OSError) as exc:set_status(str(exc))
@@ -1086,12 +1233,7 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
         step_box=TextBox(fig.add_axes([.725,.669,.11,.03]),'',initial='',
                          color='#f5f7fa',hovercolor='#edf2f7')
         widgets.append(step_box)
-        fig.text(.85,.54,'Feedback RTIA',fontsize=8.5,color='#526174')
-        range_button=Button(fig.add_axes([.85,.504,.11,.03]),'Range…',color='#dceaf3')
-        range_button.label.set_fontsize(9)
-        widgets.append(range_button)
         preview=fig.text(.725,.544,'',fontsize=8,color='#526174',va='top')
-        feedback=fig.text(.075,.067,'',fontsize=9)
         by_step=False
 
         def sync_grid():
@@ -1143,19 +1285,26 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
             box.on_text_change(lambda _,k=key:refresh_preview(k))
         step_box.on_text_change(lambda _:refresh_preview('step_mv'))
         refresh_preview()
+    if technique in RANGE_BUILDS:
+        y={'AMP':.655,'CA':.590}.get(technique,.504)
+        fig.text(.85,y+.036,'Feedback RTIA',fontsize=8.5,color='#526174')
+        range_button=Button(fig.add_axes([.85,y,.11,.03]),'Range…',color='#dceaf3')
+        range_button.label.set_fontsize(9)
+        widgets.append(range_button)
+        feedback=fig.text(.075,.067,'',fontsize=9)
         def choose_range(event):
             nonlocal selected_rtia,resistor_values,by_step
             if awaiting_start or session.state=='RUNNING':
                 set_status('Wait until the run finishes to change range.')
                 return
             if not connection or session.state!='IDLE' or not session.compatible:
-                set_status('Connect to idle CV/LSV firmware to choose a range.')
+                set_status('Connect to the matching firmware and wait for IDLE to choose a range.')
                 return
-            result=range_dialog(getattr(fig.canvas.manager,'window',None),available_rtia(session.meta),selected_rtia)
+            result=range_dialog(getattr(fig.canvas.manager,'window',None),available_rtia(session.meta),selected_rtia,technique)
             if result is None:
                 return
             selected_rtia,preset=result
-            if preset:
+            if preset and sweep:
                 by_step=False
                 resistor_values=dict(zip(controls,map(str,[-50,50,40,10,10,1,500])))
                 for key,value in resistor_values.items():
@@ -1217,8 +1366,10 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
             plot_state['settings'].update(hidden_runs=selected[0],hidden_overlays=selected[1])
             plot_state['held']=False;hold_button.label.set_text('Hold plot');draw()
             set_status('Plot selection applied; all raw samples retained')
-    for label,callback,x in [('Plot settings',edit_plot,.075),('Overview',overview,.195),('Detail view',auto_axes,.315),('Hold plot',hold_plot,.435),('Runs',manage_runs,.555)]:
-        button=Button(fig.add_axes([x,.86,.105,.032]),label,color='#dceaf3',hovercolor='#c3d9ec')
+    toolbar=[('Plot settings',edit_plot),('Overview',overview),('Detail view',auto_axes),
+             ('Hold plot',hold_plot),('Runs',manage_runs),('Run notes',run_notes)]
+    for column,(label,callback) in enumerate(toolbar):
+        button=Button(fig.add_axes([.075+column*.099,.86,.09,.032]),label,color='#dceaf3',hovercolor='#c3d9ec')
         button.label.set_fontsize(9);button.on_clicked(callback);widgets.append(button)
         if label=='Hold plot':hold_button=button
 
@@ -1311,7 +1462,7 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
                 if plot_state['time_view']:
                     time_ax.set_xlim(*plot_state['time_view'][0]);time_ax.set_ylim(*plot_state['time_view'][1])
             subtitle.set_text('Portable potentiostat · '+('display average: '+str(opts['average_samples'])+' samples' if opts['average_samples']>1 else 'raw trace')+' · all raw samples retained')
-        if technique in {'CV','LSV'}:
+        if technique in RANGE_BUILDS:
             options=available_rtia(session.meta)
             if not connection or session.state=='UNKNOWN':
                 caption='Range…'
@@ -1320,11 +1471,11 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
             else:
                 caption=f'{(selected_rtia or 10000)/1000:g} kΩ  ▾'
             range_button.label.set_text(caption)
-            message,warning=cv_feedback(session)
+            message,warning=current_feedback(session)
             if not message and options:
-                message='Select RTIA for the next run. Click the range for a resistor check.'
+                message='Select RTIA for the next run.'+(' Click the range for a resistor check.' if technique in {'CV','LSV'} else '')
             elif not message and connection and session.state=='IDLE':
-                message='Fixed RTIA firmware. Flash CV/LSV R4 for adjustable range.'
+                message=f'Fixed RTIA firmware. Flash {RANGE_BUILDS[technique]} for adjustable range.'
             feedback.set_text(message)
             feedback.set_color('#ae390e' if warning else '#245575')
         visible_runs={r['run'] for r in session.records if r['run'] not in plot_state['settings']['hidden_runs']}
@@ -1386,9 +1537,10 @@ def main(technique, argv=None, *, default_port=None, default_baud=None,
                     except (ValueError,UnicodeError) as exc:session.warnings.append(str(exc))
                     if '_RUN_END,' in text:
                         force_save=True
-                    if text=='# CV_RUN_BEGIN' and selected_rtia is not None:
+                    # AMP reports its applied settings after RUN_BEGIN and before RUNNING.
+                    if selected_rtia is not None and text in ('# CV_RUN_BEGIN','# CA_RUN_BEGIN','# AMP_STATE,RUNNING'):
                         if session.meta.get('RTIA_NOMINAL_OHM')!=str(selected_rtia):
-                            session.cv_runs[str(session.run)]['mismatch']=True
+                            session.run_info.setdefault(str(session.run),{})['range_mismatch']=True
                             session.warnings.append('RTIA selection not confirmed by firmware')
                             set_status('RTIA mismatch. Check firmware and saved metadata.')
                     if '_STATE,' in text or '_RUN_BEGIN' in text or '_ERROR,' in text:awaiting_start=False

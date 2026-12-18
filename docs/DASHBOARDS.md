@@ -21,7 +21,8 @@ The plot is on the left. Connection, experiment settings, notes and acquisition 
 | Start | Sends the displayed experiment settings to the board. Wait for the connected device to be ready/IDLE before starting. |
 | Stop | Requests that the board stop. Check the status for completion. |
 | Session purpose | Describes the measurement and helps form the suggested save filename. |
-| Session note / Add note | Adds contextual information to the saved session. |
+| Session note / Add note | Adds a note to the whole session. |
+| Run notes | Choose **Whole session** or a run number, read earlier notes, type a new observation and click **Add note**. The most recent run is selected initially. |
 | Save session | Saves the raw samples and session metadata to CSV, plus a PNG of the current plot. Choose a new filename for each save. Save before closing the window. |
 | Autosave on / off | Toggle local recovery snapshots. |
 | Export data | Write a ZIP for the selected runs. |
@@ -32,12 +33,24 @@ The plot is on the left. Connection, experiment settings, notes and acquisition 
 
 1. Wait for **IDLE** and the final samples. Chronoamperometry transfers its buffered data after acquisition.
 2. Use **Save session** to keep every recorded run in the window, including hidden runs. The CSV starts with a metadata line used by **Review**. The PNG shows the dashboard as displayed and may include notes, overlays and port details.
-3. To send results to someone else, choose **Export data**, select all runs, one run or the visible subset, and choose a new ZIP filename. To select several runs, first use **Runs** to hide the others. Selection never deletes data.
-4. Unzip and open **samples.csv** in Excel, MATLAB or Python. The first row contains column names and units. **runs.csv** summarises the runs, **runs/** contains separate CSVs, **settings.json** holds available per-run settings and **plot.png** shows the raw traces. Check the run status and sample counts before sharing. The ZIP omits session notes, purpose, external overlays and the dashboard screenshot. Nothing is sent automatically.
+3. To send results to someone else, choose **Export data**, select all runs, one run or the visible subset, and choose a new ZIP filename. To select several runs, first use **Runs** to hide the others. Selection never deletes data. Both note options start unchecked. Tick **Include session notes**, **Include notes for selected runs**, or both. Check the preview before choosing a ZIP filename. Session notes can mention other runs.
+4. Unzip and open **samples.csv** in Excel, MATLAB or Python. The first row contains column names and units. **runs.csv** summarises the runs, **runs/** contains separate CSVs, **settings.json** holds available per-run settings and **plot.png** shows the raw traces. Check the run status and sample counts before sharing. If you included notes, **notes.txt** contains the previewed text grouped by session and run number. The ZIP omits the session purpose, external overlays and the dashboard screenshot. Nothing is sent automatically.
 
 **Autosave on** writes a recovery CSV under `Potentiostat Data/Autosave` in your home folder. The footer shows the filename once saved. The dashboard updates one file per session after receiving data, approximately every 30 seconds during recording, at run end and on normal close. Turning autosave off leaves any existing file in place. A sudden interruption can lose recent samples or data still on the board. A recovery file may contain an incomplete run.
 
+**Save session** keeps all added notes, including notes for hidden runs. To annotate a previous recording, use **Review**, add notes and save under a new filename.
+
 To recover or export an older session, open the matching technique offline, click **Review** and select the original session CSV or recovery file. Run settings and end status are recovered where recorded. Missing information stays blank or marked UNKNOWN. Use **Export data** to make a new ZIP. The original session stays unchanged.
+
+### Choose a current range
+
+1. Build and flash the firmware matching the technique. Use amperometry R5, chronoamperometry R4 or CV/LSV R4. Save the current session before closing the old dashboard.
+2. Run the updated launcher and wait for **IDLE**. Click the value below **Feedback RTIA**. A fixed range means the connected firmware did not advertise this feature.
+3. Select one of 19 internal feedback resistors from 1 kΩ to 100 kΩ and click **OK**. Press **Start** to apply the selection and calibrate it. The range stays fixed through the run. Reconnecting resets the next selection to 10 kΩ.
+4. Compare the peak current and calibrated RTIA beneath the plot. Lower resistance allows larger currents. Allow for the initial transient, especially in chronoamperometry. The range warning uses estimated headroom and cannot rule out analogue clipping. With buffered chronoamperometry the warning appears only after samples arrive.
+5. **Export data** includes the nominal and calibrated values in ohms in `runs.csv` when reported by the firmware.
+
+For a [6.8 kΩ resistor](HARDWARE.md) try 10 kΩ RTIA. In amperometry use 100 mV for 10 seconds at 10 Hz. In chronoamperometry hold 0 mV for 500 ms then step to 100 mV for 1 second. The expected settled current for the resistor alone is about +14.7 µA. With a series capacitor the current decays. Repeat at 4 kΩ RTIA to compare the measured currents.
 
 ### View and compare plots
 

@@ -4,7 +4,9 @@ Download **one firmware ZIP** for the board and **the Python dashboard ZIP** for
 
 Need to install the software first? Follow **[Install CCS and Python](../docs/INSTALL_SOFTWARE.md)**.
 
-**Already using the board?** The new Python ZIP adds [autosave and selective export](../docs/DASHBOARDS.md#save-recover-and-share) for all techniques. CV and LSV also gain linked step size and point count. To change RTIA from the dashboard, build and flash the CV/LSV R4 project once. Older firmware keeps its fixed range.
+**Already using the board?** Update the Python ZIP alone for [autosave, run and session notes, and selective export](../docs/DASHBOARDS.md#save-recover-and-share) across all six techniques. Notes stay out of exported ZIPs unless you select them in the preview.
+
+CV and LSV also gain linked step size and point count. To change RTIA from the dashboard, build and flash the appropriate project once per technique. Choose amperometry R5, chronoamperometry R4 or CV/LSV R4. Older firmware keeps its fixed range.
 
 ## 1. Firmware for the MSP430
 

@@ -13,6 +13,7 @@ Configuration still has physical limits: input range, reference/common-mode volt
 | Default port, automatic detection, initial CV/LSV mode or plotting backend | `CCS_Import_Projects/potentiostat_dashboard.py`, top EDIT HERE block | No; restart Python |
 | Default experiment values and control labels | `CCS_Import_Projects/ec_dashboard.py`, `FIELDS` | No, if the existing firmware already accepts those values |
 | Dashboard layout, colours, widgets, plots or saved output | Shared `ec_dashboard.py`; see the map below | No, unless the change also needs a different wire protocol |
+| Amperometry or chronoamperometry internal feedback resistance | Feedback RTIA in the dashboard | Once for amperometry R5 or chronoamperometry R4, then choose before each run |
 | CV/LSV internal feedback resistance | Feedback RTIA in the dashboard | Once for R4, then choose before each run |
 | ADC input, gain/reference, other TIA settings, filters, switches or hardware routing | The technique's `main.c` configuration function | Yes; rebuild and flash |
 | Acquisition sequence, buffering, sample timing or conversion | Technique implementation `.c`/`.h` and relevant `main.c` control functions | Yes; check conversion, timing and calibration together |
@@ -100,6 +101,10 @@ python -m unittest discover -p 'test_*.py'
 
 The suite includes extracted C-function checks and needs a host C compiler. It does not compile the entire MSP430 firmware or prove physical accuracy. The original bench results apply to their recorded versions and settings; a customised build needs checks appropriate to what changed. [Validation status](VALIDATION.md) identifies what the baseline actually demonstrated. The included wide-range EIS R2 work remains unfinished.
 
+
+## Amperometry and chronoamperometry ranges
+
+The dashboard reads `RTIA_OPTIONS_OHM` from the metadata reply. The optional last Start argument is the internal resistance in ohms, fourth for AMP and fifth for CA. Omitting it selects 10 kΩ. Each project includes its own `ec_rtia.h`. Unsupported settings are rejected before the measurement starts. AMP reports the selected and calibrated values after RUN_BEGIN, and CA reports them before RUN_BEGIN. See [Choose a current range](DASHBOARDS.md#choose-a-current-range).
 
 ## Set voltage spacing in CV or LSV
 

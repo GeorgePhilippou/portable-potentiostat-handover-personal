@@ -30,12 +30,14 @@
 #define AMP_MIN_SAMPLE_PERIOD_MS 50u    /* 20 Hz: leaves UART headroom */
 #define AMP_MAX_SAMPLE_PERIOD_MS 10000u /* 0.1 Hz */
 #define AMP_RTIA_NOMINAL_OHM 10000u
+static uint32_t amp_requested_rtia = LPTIARTIA_10K;
 #define AMP_VZERO_MV 1100u
 
 /* Versioned UART contract consumed by tools/amp_dashboard.py. */
 #define AMP_UART_SCHEMA "MSP430_AMP_UART_V4"
 #define AMP_UART_BAUD 9600u
 
+#include "ec_rtia.h"
 #include "ec_protocol.h"
 #include "ec_control.inc"
 static int32_t amp_potential_mv = AMP_DETECTION_POTENTIAL_MV;
@@ -303,7 +305,7 @@ void AD5940AMPStructInit(void)
 
     ////////////// TIA Gain Resistor
     // pAMPCfg->LptiaRtiaSel = LPTIARTIA_20K;
-    pAMPCfg->LptiaRtiaSel = LPTIARTIA_10K; // Nominal 10 kOhm; calibrated at startup
+    pAMPCfg->LptiaRtiaSel = LPTIARTIA_10K; // Default for legacy starts. Calibrated on each Start.
 
     ///////////////////////////////////////////////////////////////////////// ADC FILTER CONFIG
     // pAMPCfg->ADCSinc3Osr = ADCSINC3OSR_2;
@@ -428,6 +430,9 @@ static AD5940Err AMPStartMeasurement(uint32_t duration_ms, uint32_t requested_sa
     AppAMPGetCfg(&pAMPCfg);
     pAMPCfg->AmpODR = (float)amp_sample_period_ms / 1000.0f;
     pAMPCfg->SensorBias = -(float)amp_potential_mv;
+    pAMPCfg->LptiaRtiaSel = amp_requested_rtia;
+    pAMPCfg->RtiaCalValue.Magnitude = 0.0f;
+    pAMPCfg->ReDoRtiaCal = bTRUE;
     pAMPCfg->bParaChanged = bTRUE;
 
     /* AppAMPInit applies the configured electrode bias. Starting it only after
@@ -477,7 +482,7 @@ static void AMPShowMetadata(void)
     AppAMPCfg_Type *pAMPCfg;
     AppAMPGetCfg(&pAMPCfg);
 
-    writeStringUART("# AMP_META_BUILD_ID,HANDOVER_2026_10_13_AMP_RESTART_R4");
+    writeStringUART("# AMP_META_BUILD_ID,HANDOVER_2026_12_17_AMP_RTIA_R5");
     writeNewLine();
     writeStringUART("# AMP_META_SCHEMA,");
     writeStringUART(AMP_UART_SCHEMA);
@@ -489,11 +494,7 @@ static void AMPShowMetadata(void)
     writeStringUART("# AMP_META_SAMPLE_PERIOD_MS,");
     writeUIntUART(amp_sample_period_ms);
     writeNewLine();
-    writeStringUART("# AMP_META_RTIA_NOMINAL_OHM,");
-    writeUIntUART(AMP_RTIA_NOMINAL_OHM);
-    writeNewLine();
-    writeStringUART("# AMP_META_RTIA_CALIBRATED_OHM,");
-    writeFloatUART(pAMPCfg->RtiaCalValue.Magnitude);
+    ec_rtia_report("# AMP_META_", pAMPCfg->LptiaRtiaSel, pAMPCfg->RtiaCalValue.Magnitude);
     writeStringUART("# AMP_META_VZERO_MV,");
     writeUIntUART(AMP_VZERO_MV);
     writeNewLine();
@@ -555,7 +556,7 @@ int main(void)
     writeStringUART("# AMP_BOOT,MSP430FR5994_AD5941_AMP");
     writeNewLine();
 
-    writeStringUART("# AMP_META_BUILD_ID,HANDOVER_2026_10_13_AMP_RESTART_R4");
+    writeStringUART("# AMP_META_BUILD_ID,HANDOVER_2026_12_17_AMP_RTIA_R5");
     writeNewLine();
     writeStringUART("# AMP_META_SCHEMA,");
     writeStringUART(AMP_UART_SCHEMA);
@@ -569,7 +570,7 @@ int main(void)
     AD5940_Delay10us(50000); // delay 500 m
 
     // call platform configuration
-    amp_platform_ready = (AD5940PlatformCfg() == AD5940ERR_OK);
+    amp_platform_ready = (AD5940PlatformCfg() == AD5940ERR_OK) ? bTRUE : bFALSE;
     if (!amp_platform_ready)
     {
         writeStringUART("# AMP_ERROR,LFOSC_INITIALIZATION_TIMEOUT");
@@ -610,7 +611,9 @@ int main(void)
             {
                 int32_t period = argc >= 2 ? args[1] : AMP_SAMPLE_PERIOD_MS;
                 int32_t potential = argc >= 3 ? args[2] : amp_potential_mv;
-                if (argc < 1 || argc > 3 || args[0] < 0 || period < AMP_MIN_SAMPLE_PERIOD_MS ||
+                uint32_t rtia = ec_rtia_selector(argc == 4 ? args[3] : (int32_t)AMP_RTIA_NOMINAL_OHM);
+                if (argc < 1 || argc > 4 || rtia == LPTIARTIA_OPEN ||
+                    args[0] < 0 || period < AMP_MIN_SAMPLE_PERIOD_MS ||
                     period > AMP_MAX_SAMPLE_PERIOD_MS || potential < -800 || potential > 800 ||
                     amp_running)
                 {
@@ -619,6 +622,7 @@ int main(void)
                 }
                 else
                 {
+                    amp_requested_rtia = rtia;
                     amp_potential_mv = potential;
                     amp_requested_duration_ms = (uint32_t)args[0];
                     amp_requested_sample_period_ms = (uint32_t)period;
@@ -629,6 +633,7 @@ int main(void)
         if (amp_metadata_requested != 0u)
         {
             amp_metadata_requested = 0u;
+            ec_rtia_options("# AMP_META_");
             AMPShowMetadata();
             AMPShowState(!amp_platform_ready ? "FAULT" : amp_running == bTRUE ? "RUNNING" : "IDLE");
         }

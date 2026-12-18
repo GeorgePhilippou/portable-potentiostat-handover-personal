@@ -15,6 +15,7 @@ Analog Devices Software License Agreement.
 
 *****************************************************************************/
 #include "ChronoAmperometric.h"
+#include <float.h>
 
 /*
 Application configuration structure. Specified by user from template.
@@ -425,7 +426,7 @@ static AD5940Err AppCHRONOAMPRtiaCal(void)
     lprtia_cal.bWithCtia = bFALSE;
     lprtia_cal.LpTiaRtia = AppCHRONOAMPCfg.LptiaRtiaSel;
     if (AD5940_LPRtiaCal(&lprtia_cal, &RtiaCalValue) != AD5940ERR_OK ||
-        !(RtiaCalValue.Magnitude > 0.0f))
+        !(RtiaCalValue.Magnitude > 0.0f && RtiaCalValue.Magnitude < FLT_MAX))
         return AD5940ERR_CALOR;
     AppCHRONOAMPCfg.RtiaCalValue = RtiaCalValue;
     return AD5940ERR_OK;

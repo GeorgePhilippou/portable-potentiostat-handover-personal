@@ -14,6 +14,7 @@
 
 #include "ad5940_lib/ad5940.h"
 #include "support/support_functions.h"
+#include "ec_rtia.h"
 #include "ec_protocol.h"
 #include "ec_control.inc"
 #include "Chrono/ChronoAmperometric.h"
@@ -275,7 +276,7 @@ void AD5940AMPStructInit(void)
 
     ////////////// TIA Gain Resistor
     // pAMPCfg->LptiaRtiaSel = LPTIARTIA_20K;
-    pAMPCfg->LptiaRtiaSel = LPTIARTIA_10K; // Nominal 10 kOhm; calibrated at startup
+    pAMPCfg->LptiaRtiaSel = LPTIARTIA_10K; // Default for legacy starts. Calibrated on each Start.
 
     ///////////////////////////////////////////////////////////////////////// EXPERIMENT PARAMETERS
 
@@ -319,7 +320,10 @@ static void CAError(const char *reason)
 /* Report the active settings and firmware identity to the dashboard. */
 static void CAMetadata(void)
 {
-    writeStringUART("# CA_META_BUILD_ID,HANDOVER_2026_10_12_CA_BUFFERED_R3");
+    AppCHRONOAMPCfg_Type *cfg;
+    AppCHRONOAMPGetCfg(&cfg);
+    ec_rtia_report("# CA_META_", cfg->LptiaRtiaSel, cfg->RtiaCalValue.Magnitude);
+    writeStringUART("# CA_META_BUILD_ID,HANDOVER_2026_12_17_CA_RTIA_R4");
     writeNewLine();
     writeStringUART("# CA_META_SCHEMA,MSP430_CA_UART_V1");
     writeNewLine();
@@ -400,12 +404,14 @@ static void CAStart(int32_t *a, uint8_t argc)
     AppCHRONOAMPCfg_Type *cfg;
     AD5940Err error;
     uint32_t hold;
+    uint32_t rtia = ec_rtia_selector(argc == 5 ? a[4] : 10000L);
     if (!ca_platform_ready)
     {
         CAError("PLATFORM_NOT_READY");
         return;
     }
-    if (argc != 4 || ca_running || a[0] < -800 || a[0] > 800 || a[1] < -800 || a[1] > 800 ||
+    if ((argc != 4 && argc != 5) || rtia == LPTIARTIA_OPEN || ca_running ||
+        a[0] < -800 || a[0] > 800 || a[1] < -800 || a[1] > 800 ||
         a[0] == a[1] || a[2] < 10 || a[2] > 60000 || a[3] < 0 || a[3] > 60000)
     {
         CAError("INVALID_PARAMETERS_OR_RUNNING");
@@ -417,6 +423,9 @@ static void CAStart(int32_t *a, uint8_t argc)
     ca_index = 0;
     ca_count = 0;
     AppCHRONOAMPGetCfg(&cfg);
+    cfg->LptiaRtiaSel = rtia;
+    cfg->RtiaCalValue.Magnitude = 0.0f;
+    cfg->ReDoRtiaCal = bTRUE;
     cfg->SensorBias = -(float)ca_base_mv;
     cfg->pulseAmplitude = -(float)(ca_step_mv - ca_base_mv);
     cfg->pulseLength = ca_duration_ms;
@@ -487,6 +496,7 @@ int main(void)
         {
             if (command == 'M')
             {
+                ec_rtia_options("# CA_META_");
                 CAMetadata();
                 CAState();
             }

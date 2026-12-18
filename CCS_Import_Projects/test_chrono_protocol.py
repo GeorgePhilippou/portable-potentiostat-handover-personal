@@ -23,7 +23,10 @@ class ActualChronoProtocol(unittest.TestCase):
 #include <assert.h>
 #include "ad5940_lib/ad5940.h"
 #define CA_SAMPLE_HZ (800000.0f/4.0f/1333.0f)
-#define CHRONOAMPCTRL_SHUTDOWN 6
+#include "Chrono/ChronoAmperometric.h"
+#include "ec_rtia.h"
+static AppCHRONOAMPCfg_Type cfg;
+AD5940Err AppCHRONOAMPGetCfg(void*p){*(AppCHRONOAMPCfg_Type**)p=&cfg;return AD5940ERR_OK;}
 #define BIT3 8
 static uint8_t ca_running=1,ca_platform_ready=1,ec_stop=0;
 static uint32_t ca_index=0,ca_count=200,ca_duration_ms=1000;
@@ -31,7 +34,7 @@ static int32_t ca_base_mv=0,ca_step_mv=100;
 static float ca_samples[10000];static unsigned P2OUT;
 uint32_t AD5940_ClrMCUIntFlag(void){return 1;}
 void AD5940_SEQCtrlS(BoolFlag flag){}
-int AppCHRONOAMPCtrl(int c,void*p){return 0;}
+AD5940Err AppCHRONOAMPCtrl(int32_t c,void*p){return 0;}
 void writeChar(char c){putchar(c);}
 void writeNewLine(void){writeChar('\\n');writeChar('\\r');}
 '''
@@ -39,13 +42,14 @@ void writeNewLine(void){writeChar('\\n');writeChar('\\r');}
    source+=function(support,signature)+'\n'
   for signature in ['static void CAState(', 'static void CAMetadata(', 'static void CAStop(', 'static void CATransmit(']:
    source+=function(firmware,signature)+'\n'
-  source+='int main(void){for(unsigned i=0;i<ca_count;i++)ca_samples[i]=14.7f/(i+1);CAMetadata();CAState();writeStringUART("# CA_RUN_BEGIN");writeNewLine();CATransmit("COMPLETED");assert(ca_index==200);assert(ca_running==0);return 0;}'
+  source+='int main(void){cfg.LptiaRtiaSel=LPTIARTIA_4K;cfg.RtiaCalValue.Magnitude=4010;ec_rtia_options("# CA_META_");for(unsigned i=0;i<ca_count;i++)ca_samples[i]=14.7f/(i+1);CAMetadata();CAState();writeStringUART("# CA_RUN_BEGIN");writeNewLine();CATransmit("COMPLETED");assert(ca_index==200);assert(ca_running==0);return 0;}'
   with tempfile.TemporaryDirectory() as d:
    p=Path(d)/'actual.c';p.write_text(source);exe=p.with_suffix('')
    subprocess.run(['cc','-std=c99','-I'+str(ROOT),str(p),'-o',str(exe)],check=True,capture_output=True)
    result=subprocess.run([str(exe)],check=True,capture_output=True,text=True).stdout
   session=ec.Session('CA')
   for line in result.splitlines():session.feed(line.strip())
+  self.assertEqual(session.meta['RTIA_NOMINAL_OHM'],'4000');self.assertEqual(len(ec.available_rtia(session.meta)),19)
   self.assertTrue(session.compatible);self.assertEqual(session.meta['UART_BAUD'],'9600')
   self.assertEqual(session.meta['TRANSFER_MODE'],'BUFFERED_AFTER_ACQUISITION')
   self.assertEqual(len(session.records),200);self.assertFalse(session.warnings);self.assertEqual(session.state,'IDLE')

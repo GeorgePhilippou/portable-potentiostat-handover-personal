@@ -15,6 +15,8 @@ The supplied EIS project is **R2**, not a reconstructed copy of validated R1. Th
 
 ## December 2026 update
 
+The amperometry R5 and chronoamperometry R4 projects compiled and linked with the TI MSP430 compiler. Host tests exercise the 19 selector values, legacy defaults, busy and invalid requests, simulated UART feedback and exported metadata. The October bench recordings used earlier firmware. Physical accuracy after changing range still needs bench verification.
+
 The CV/LSV download now contains **R4**. The October traces above were acquired with R3. The R4 firmware compiled and linked using the TI MSP430 compiler. Software checks cover the UART commands, voltage spacing, range selection, session recovery and data export. The example recordings do not establish accuracy across the 19 RTIA settings. Verify the ranges needed for your experiment with a known load.
 
 ## Evidence

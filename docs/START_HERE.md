@@ -75,7 +75,7 @@ On macOS, use `python3` instead if that is the command for your Python installat
 2. Press **Start**. Use **Stop** if you want to end the run early.
 3. When the recording and transfer finish, press **Save session** and choose a new filename.
 
-**Autosave on** keeps a local recovery CSV. Use **Export data** to make a ZIP of selected runs for colleagues. See [Save, recover and share](DASHBOARDS.md#save-recover-and-share).
+**Autosave on** keeps a local recovery CSV. Use **Run notes** for individual runs or the whole session. **Export data** lets you preview and include either type of note in the ZIP. Both options start unchecked. See [Save, recover and share](DASHBOARDS.md#save-recover-and-share).
 
 **Save session** creates a **CSV containing the raw measurements** and a **PNG of the plot**. Save before closing the dashboard. Chronoamperometry sends its buffered samples after acquisition, so its plot is delayed; allow the transfer to finish.
 

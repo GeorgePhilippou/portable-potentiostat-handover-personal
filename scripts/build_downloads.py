@@ -53,6 +53,8 @@ Customisation: {REPO}/blob/main/docs/CUSTOMISATION.md
 
 Matched download set: {bundle}. Download firmware and Python from the same downloads page. PACKAGE.json identifies the set and included source hashes.
 '''
+        if project in ('Handover_Amperometric','Handover_Chronoamperometric'):
+            readme+=f'\nChoose Feedback RTIA at IDLE before Start. See {REPO}/blob/main/docs/DASHBOARDS.md#choose-a-current-range\n'
         if project=='Handover_CyclicVoltammetry':
             readme+=f'\nR4 supports adjustable feedback resistance. Wait for IDLE, then choose Feedback RTIA before Start. See {REPO}/blob/main/docs/CUSTOMISATION.md#check-a-resistor-with-cv-or-lsv\n'
         if project=='Handover_EIS':readme+='\nEIS IS IN DEVELOPMENT. This source is experimental; see the repository validation/EIS notes before use.\n'
@@ -72,9 +74,9 @@ This is the shared dashboard for OCP, chronoamperometry, amperometry, CV/LSV and
    You should see the connection window. Spyder is optional; the terminal method does not need it.
 5. Close other serial readers, then Detect and open. The launcher identifies the flashed firmware; CV and LSV share a firmware image and you choose their mode in the launcher.
 
-6. Wait for IDLE after acquisition. Save session keeps all raw runs and a dashboard image. Export data creates a ZIP for selected runs. Autosave stores recovery CSVs in Potentiostat Data/Autosave under your home folder.
+6. Wait for IDLE after acquisition. Save session keeps all raw runs and a dashboard image. Use Run notes for the whole session or a specific run. Export data creates a ZIP for selected runs. Notes are excluded by default. Choose which notes to include and check the preview. Autosave stores recovery CSVs in Potentiostat Data/Autosave under your home folder.
 
-For CV and LSV, edit Step size or Points. Flash R4 once for adjustable Feedback RTIA.
+For CV and LSV, edit Step size or Points. For adjustable Feedback RTIA, flash amperometry R5, chronoamperometry R4 or CV/LSV R4 for the technique in use.
 Dashboard guide and sharing instructions: {REPO}/blob/main/docs/DASHBOARDS.md
 
 The matching firmware ZIP must be built/flashed in Code Composer Studio first. Keep ec_dashboard.py and dashboard_assets alongside the launcher; do not move the launcher by itself.

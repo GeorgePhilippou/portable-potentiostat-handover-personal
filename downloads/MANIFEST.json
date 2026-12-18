@@ -1,47 +1,47 @@
 {
-  "download_set": "fef236ba143c0bed",
+  "download_set": "0a89299a6230b8ff",
   "description": "Firmware source and Python dashboard from one matched source set",
   "packages": [
     {
       "path": "firmware/Handover_OCP.zip",
       "kind": "firmware",
       "project": "Handover_OCP",
-      "sha256": "e7159c755b52a3c12ec2c75a2063a7a973b6cb9cd042de12226fe4520afedb2e",
-      "bytes": 106744
+      "sha256": "c8a2e6fae4fef07dccb2721ff2ab8b498047b0dca524a5dccb61683815f9ff0d",
+      "bytes": 106746
     },
     {
       "path": "firmware/Handover_Chronoamperometric.zip",
       "kind": "firmware",
       "project": "Handover_Chronoamperometric",
-      "sha256": "070baa83d3af7b1277ab4ae41c21a10831bba86da4744e0f33e73274febdbcd4",
-      "bytes": 114249
+      "sha256": "98aaeace9590a6273fe057c35c90e887b6601622fd8a1215a3827bde26300d3a",
+      "bytes": 115316
     },
     {
       "path": "firmware/Handover_Amperometric.zip",
       "kind": "firmware",
       "project": "Handover_Amperometric",
-      "sha256": "565e9a10f1ce7df15fa8161a81529df1d5c2f28c9d473eaf0e05659810393a43",
-      "bytes": 115888
+      "sha256": "b2ef6653ae3064abcc13d79f547e71ff4d74469cf853bdf55a5eb04a3ac80c37",
+      "bytes": 116899
     },
     {
       "path": "firmware/Handover_CyclicVoltammetry.zip",
       "kind": "firmware",
       "project": "Handover_CyclicVoltammetry",
-      "sha256": "461e95bafb99db12e78ae086f6525df54c975c14272169957e29d598830c5fb4",
+      "sha256": "426d6780c9e57ea8b9299cdce60308c8eddef503971a80bc03f2db1d6f70ffef",
       "bytes": 124060
     },
     {
       "path": "firmware/Handover_EIS.zip",
       "kind": "firmware",
       "project": "Handover_EIS",
-      "sha256": "8c6cabc3f2f2e0167c15d73449226dc8a10347193dafc4b0b95f7693f2a8b9c5",
-      "bytes": 116233
+      "sha256": "08ab8e4d43ac076b44da7a05c1f21bd6a0012c89a2247366acbaedd6623a034f",
+      "bytes": 116235
     },
     {
       "path": "Python_Dashboard.zip",
       "kind": "python-dashboard",
-      "sha256": "136cc13836cd71e0f14fad0de0f9f6c99813fd1f5f666b9cf75ec1012644da90",
-      "bytes": 30544
+      "sha256": "89a10d9c5f887d92fb9e2c05eba1e3b4a0108a496e45f45ed5f2c248b1df865c",
+      "bytes": 32147
     }
   ]
 }

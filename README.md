@@ -33,9 +33,9 @@ The photo shows a bench test load. Use the [numbered connection tables](docs/HAR
    python -m pip install -r requirements.txt
    ```
 4. Run **`potentiostat_dashboard.py`** from that folder, select the serial port if needed, and press **Detect and open**. The launcher identifies the firmware and opens its dashboard. For the cyclic-voltammetry firmware, choose **CV** or **LSV** mode.
-5. Set the experiment parameters and press **Start**. Wait for **IDLE**. Use **Save session** to keep all runs or **Export data** to share selected runs. [Autosave and export guide](docs/DASHBOARDS.md#save-recover-and-share)
+5. Set the experiment parameters and press **Start**. Wait for **IDLE**. Use **Run notes** to record observations. **Save session** keeps all runs and notes. **Export data** shares selected runs with optional notes. [Autosave and export guide](docs/DASHBOARDS.md#save-recover-and-share)
 
-**Upgrading an existing setup?** Replace the Python dashboard folder for autosave, export and linked voltage steps. Flash the shared CV/LSV R4 firmware once for adjustable feedback resistance. [Check a 6.8 kΩ resistor](docs/CUSTOMISATION.md#check-a-resistor-with-cv-or-lsv)
+**Upgrading an existing setup?** Replace the Python dashboard folder for autosave, export and linked voltage steps. For adjustable feedback resistance, flash the matching firmware once per technique. Use amperometry R5, chronoamperometry R4 or CV/LSV R4. [Choose a current range](docs/DASHBOARDS.md#choose-a-current-range). [Check a 6.8 kΩ resistor](docs/CUSTOMISATION.md#check-a-resistor-with-cv-or-lsv)
 
 The **[Start here guide](docs/START_HERE.md)** covers the complete setup, connection troubleshooting and plot controls. **[Windows drivers and CCS setup](docs/WINDOWS_SETUP.md)** covers MSP-FET detection and project import. **[Dashboard guide: screenshots and controls for each experiment](docs/DASHBOARDS.md)** explains the interface, settings, plotting and saving.
 
@@ -44,8 +44,8 @@ The **[Start here guide](docs/START_HERE.md)** covers the complete setup, connec
 | Experiment | Firmware download | Status |
 |---|---|---|
 | Open-circuit potential (OCP) | [OCP ZIP](https://github.com/GeorgePhilippou/portable-potentiostat-handover-personal/raw/refs/heads/main/downloads/firmware/Handover_OCP.zip) | Bench tested with internal references |
-| Chronoamperometry | [Chronoamperometry ZIP](https://github.com/GeorgePhilippou/portable-potentiostat-handover-personal/raw/refs/heads/main/downloads/firmware/Handover_Chronoamperometric.zip) | Bench tested with a series RC load |
-| Amperometry | [Amperometry ZIP](https://github.com/GeorgePhilippou/portable-potentiostat-handover-personal/raw/refs/heads/main/downloads/firmware/Handover_Amperometric.zip) | Bench tested with a resistor |
+| Chronoamperometry | [Chronoamperometry ZIP](https://github.com/GeorgePhilippou/portable-potentiostat-handover-personal/raw/refs/heads/main/downloads/firmware/Handover_Chronoamperometric.zip) | R3 tested with a series RC load. R4 adds adjustable RTIA |
+| Amperometry | [Amperometry ZIP](https://github.com/GeorgePhilippou/portable-potentiostat-handover-personal/raw/refs/heads/main/downloads/firmware/Handover_Amperometric.zip) | R4 tested with a resistor. R5 adds adjustable RTIA |
 | Cyclic voltammetry (CV), with linear sweep (LSV) mode | [CV / LSV ZIP](https://github.com/GeorgePhilippou/portable-potentiostat-handover-personal/raw/refs/heads/main/downloads/firmware/Handover_CyclicVoltammetry.zip) | R3 resistor checks recorded. R4 adds adjustable RTIA |
 | Electrochemical impedance spectroscopy (EIS) | [EIS ZIP](https://github.com/GeorgePhilippou/portable-potentiostat-handover-personal/raw/refs/heads/main/downloads/firmware/Handover_EIS.zip) | In development |
 
